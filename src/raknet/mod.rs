@@ -45,9 +45,9 @@ impl RakNetServer {
             sessions.values().filter(|s| s.connected).count()
         };
 
-        // Format: MCPE;motd1;protocol;version;online;max;guid;motd2;gamemode;1;portv4;portv6;
+        // Format: MCPE;motd1;protocol;version;online;max;guid;motd2;gamemode;1;portv4;portv6;0;
         format!(
-            "MCPE;{};{};{};{};{};{};{};{};1;{};{};",
+            "MCPE;{};{};{};{};{};{};{};{};1;{};{};0;",
             self.config.motd_line1,
             self.config.protocol_version,
             self.config.minecraft_version,

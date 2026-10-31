@@ -4,7 +4,8 @@ use hmac::{Hmac, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
 use tracing::info;
 
 use crate::config::ServerConfig;
@@ -39,6 +40,65 @@ impl NetherNetDiscoveryServer {
     }
 
     pub async fn run(&self) -> std::io::Result<()> {
+        tokio::try_join!(self.run_udp_discovery(), self.run_http_signaling())?;
+        Ok(())
+    }
+
+    async fn run_http_signaling(&self) -> std::io::Result<()> {
+        let bind_addr = format!("{}:{}", self.config.bind_address, self.config.port);
+        let listener = TcpListener::bind(&bind_addr).await?;
+        info!(
+            "ZelriaEngine NetherNet HTTP Signaling (/v1/join) bound to TCP {}",
+            bind_addr
+        );
+
+        loop {
+            let (mut stream, peer_addr) = listener.accept().await?;
+            let cfg = self.config.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                info!(
+                    "[NetherNet HTTP] Request from {}: {}",
+                    peer_addr, first_line
+                );
+
+                if first_line.starts_with("GET /v1/join") {
+                    let body = format!(
+                        r#"{{"name":"{}","protocol":{},"version":"{}","level":"{}","players":0,"maxPlayers":{},"gameType":2}}"#,
+                        cfg.motd_line1,
+                        cfg.protocol_version,
+                        cfg.minecraft_version,
+                        cfg.motd_line2,
+                        cfg.max_players
+                    );
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                } else {
+                    let body = "NetherNet SDP negotiation pending implementation";
+                    let resp = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            });
+        }
+    }
+
+    async fn run_udp_discovery(&self) -> std::io::Result<()> {
         let bind_addr = format!("{}:{}", self.config.bind_address, DISCOVERY_PORT);
         let socket = UdpSocket::bind(&bind_addr).await?;
         socket.set_broadcast(true)?;
