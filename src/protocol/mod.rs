@@ -86,6 +86,37 @@ pub fn read_var_int(cursor: &mut Cursor<&[u8]>) -> Option<i32> {
     Some(((u >> 1) as i32) ^ -((u & 1) as i32))
 }
 
+pub fn read_f32(cursor: &mut Cursor<&[u8]>) -> Option<f32> {
+    let mut b = [0u8; 4];
+    cursor.read_exact(&mut b).ok()?;
+    Some(f32::from_le_bytes(b))
+}
+
+pub fn read_u8(cursor: &mut Cursor<&[u8]>) -> Option<u8> {
+    let mut b = [0u8; 1];
+    cursor.read_exact(&mut b).ok()?;
+    Some(b[0])
+}
+
+pub fn read_i16(cursor: &mut Cursor<&[u8]>) -> Option<i16> {
+    let mut b = [0u8; 2];
+    cursor.read_exact(&mut b).ok()?;
+    Some(i16::from_le_bytes(b))
+}
+
+pub fn read_u16(cursor: &mut Cursor<&[u8]>) -> Option<u16> {
+    let mut b = [0u8; 2];
+    cursor.read_exact(&mut b).ok()?;
+    Some(u16::from_le_bytes(b))
+}
+
+pub fn read_block_pos(cursor: &mut Cursor<&[u8]>) -> Option<(i32, i32, i32)> {
+    let x = read_var_int(cursor)?;
+    let y = read_var_int(cursor)?;
+    let z = read_var_int(cursor)?;
+    Some((x, y, z))
+}
+
 pub fn read_var_ulong(cursor: &mut Cursor<&[u8]>) -> Option<u64> {
     let mut val = 0u64;
     for i in 0..10 {

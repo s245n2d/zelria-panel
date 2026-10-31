@@ -24,6 +24,7 @@ use tracing::{debug, info, trace, warn};
 use webrtc::peer_connection::RTCIceCandidateInit;
 
 use crate::config::ServerConfig;
+use crate::game::{ActiveGameMode, ConnectedPlayer, WorldManager};
 use crate::nethernet::ice_router::{IceRouter, IceSocket};
 use crate::nethernet::identity::create_identity_key;
 use crate::nethernet::peer::{NetherNetState, negotiate, negotiate_direct};
@@ -33,6 +34,7 @@ use crate::protocol::{
     packets::*,
     world::encode_lobby_chunk,
 };
+use uuid::Uuid;
 
 pub const DISCOVERY_PORT: u16 = 7551;
 const CHECKSUM_SIZE: usize = 32;
@@ -58,6 +60,7 @@ pub struct NetherNetDiscoveryServer {
     incoming_rx: Mutex<mpsc::Receiver<IncomingSession>>,
     lan_candidates: Arc<Mutex<HashMap<ConnectionKey, mpsc::UnboundedSender<RTCIceCandidateInit>>>>,
     online_players: Arc<AtomicU32>,
+    world_mgr: Arc<WorldManager>,
 }
 
 impl NetherNetDiscoveryServer {
@@ -65,6 +68,7 @@ impl NetherNetDiscoveryServer {
         config: ServerConfig,
         ice_socket: IceSocket,
         online_players: Arc<AtomicU32>,
+        world_mgr: Arc<WorldManager>,
     ) -> std::io::Result<Self> {
         let mut rng = rand::thread_rng();
         let stop_token = CancellationToken::new();
@@ -91,6 +95,7 @@ impl NetherNetDiscoveryServer {
             incoming_rx: Mutex::new(incoming_rx),
             lan_candidates: Arc::new(Mutex::new(HashMap::new())),
             online_players,
+            world_mgr,
         })
     }
 
@@ -109,10 +114,11 @@ impl NetherNetDiscoveryServer {
                 break;
             };
             let online_players = self.online_players.clone();
+            let world_mgr = self.world_mgr.clone();
             tokio::spawn(async move {
                 online_players.fetch_add(1, Ordering::Relaxed);
                 info!("[Zelria] Starting Bedrock session handler for {}", addr);
-                handle_bedrock_session(session).await;
+                handle_bedrock_session(session, world_mgr).await;
                 online_players.fetch_sub(1, Ordering::Relaxed);
                 info!("[Zelria] Bedrock session ended for {}", addr);
             });
@@ -400,13 +406,37 @@ async fn send_packets(
     session.send(Bytes::from(batch)).await
 }
 
-async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
+async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<WorldManager>) {
     let peer_addr = session.address();
+    let runtime_id = world_mgr.allocate_runtime_id();
     let mut compressed = false;
     let mut player_name = String::from("Player");
+    let mut player_xuid = String::new();
+    let mut player_uuid = Uuid::new_v4();
+    let mut player_skin = PlayerSkin::default();
     let mut spawned = false;
 
-    while let Some(batch_bytes) = session.recv().await {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<(u16, Vec<u8>)>>();
+
+    loop {
+        let batch_bytes = tokio::select! {
+            maybe_out = rx.recv() => {
+                if let Some(out_pkts) = maybe_out {
+                    if let Err(e) = send_packets(&session, &out_pkts, compressed).await {
+                        warn!("[Bedrock] Outgoing channel send error for '{}': {}", player_name, e);
+                        break;
+                    }
+                }
+                continue;
+            }
+            maybe_in = session.recv() => {
+                let Some(b) = maybe_in else {
+                    break;
+                };
+                b
+            }
+        };
+
         let packets = match decode_batch(&batch_bytes, compressed) {
             Ok(p) => p,
             Err(err) => {
@@ -434,7 +464,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                     let net_settings = encode_network_settings(256);
                     if let Err(e) = send_packets(&session, &[net_settings], false).await {
                         warn!("[Bedrock] Failed to send CNetworkSettings: {}", e);
-                        return;
+                        break;
                     }
                     compressed = true;
                 }
@@ -442,9 +472,18 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                     match parse_login(&payload) {
                         Ok(info) => {
                             player_name = info.display_name.clone();
+                            player_xuid = info.xuid.clone();
+                            player_uuid = info.uuid;
+                            player_skin = info.skin;
                             info!(
-                                "[Bedrock] Player '{}' (XUID: {}, UUID: {}) logging in from {}!",
-                                info.display_name, info.xuid, info.uuid, peer_addr
+                                "[Bedrock] Player '{}' (runtime_id={}, XUID: {}, UUID: {}, skin={}x{}) logging in from {}!",
+                                player_name,
+                                runtime_id,
+                                player_xuid,
+                                player_uuid,
+                                player_skin.image_width,
+                                player_skin.image_height,
+                                peer_addr
                             );
                         }
                         Err(e) => {
@@ -461,7 +500,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                         send_packets(&session, &[login_success, packs_info], compressed).await
                     {
                         warn!("[Bedrock] Failed to send LoginSuccess/ResourcePacksInfo: {}", e);
-                        return;
+                        break;
                     }
                 }
                 ID_RESOURCE_PACK_CLIENT_RESPONSE => {
@@ -473,19 +512,16 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                         status, player_name
                     );
                     if status == 3 {
-                        // STATUS_HAVE_ALL_PACKS -> send ResourcePackStack
                         let stack = encode_resource_pack_stack("1.26.60");
                         if let Err(e) = send_packets(&session, &[stack], compressed).await {
                             warn!("[Bedrock] Failed to send ResourcePackStack: {}", e);
-                            return;
+                            break;
                         }
                     } else if status == 4 {
-                        // STATUS_COMPLETED -> send StartGame & registries
                         info!(
-                            "[Bedrock] Sending StartGame & world registries to '{}'...",
-                            player_name
+                            "[Bedrock] Sending StartGame (runtime_id={}) & world registries to '{}'...",
+                            runtime_id, player_name
                         );
-                        let runtime_id = 1u64;
                         let init_packets = vec![
                             encode_jigsaw_structure_data(),
                             encode_voxel_shapes(),
@@ -508,14 +544,14 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                         for pkt in init_packets {
                             if let Err(e) = send_packets(&session, &[pkt], compressed).await {
                                 warn!("[Bedrock] Failed to send init packet: {}", e);
-                                return;
+                                break;
                             }
                         }
                     }
                 }
                 ID_REQUEST_CHUNK_RADIUS => {
                     let req_radius = parse_request_chunk_radius(&payload).unwrap_or(4);
-                    let radius = req_radius.clamp(2, 4);
+                    let radius = req_radius.clamp(3, 4);
                     info!(
                         "[Bedrock] SRequestChunkRadius (req={}, clamped={}) from '{}'",
                         req_radius, radius, player_name
@@ -533,7 +569,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                             .await
                     {
                         warn!("[Bedrock] Failed to send ChunkRadiusUpdated: {}", e);
-                        return;
+                        break;
                     }
 
                     if !spawned {
@@ -546,23 +582,45 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                         }
                         if let Err(e) = send_packets(&session, &chunk_packets, compressed).await {
                             warn!("[Bedrock] Failed to send lobby chunks: {}", e);
-                            return;
+                            break;
                         }
 
                         let spawn_status = encode_play_status(PLAY_STATUS_PLAYER_SPAWN);
                         let welcome_msg = encode_system_message(&format!(
-                            "§b§lZELRIA§r §8>> §aようこそ §e{}§a さん！ Zelria Minigame Hub へ接続しました！",
+                            "§b§lZELRIA§r §8>> §aようこそ §e{}§a さん！\n§7・§eコンパスを使う§7 または §e正面のNPCをタップ§7 または §b/menu §7でミニゲーム選択UIが開きます！\n§7・北(赤): §cTNT Run §7/ 東(水): §bSpleef §7/ 西(橙): §6Sumo §7/ 南(緑): §aParkour",
                             player_name
                         ));
                         if let Err(e) =
                             send_packets(&session, &[spawn_status, welcome_msg], compressed).await
                         {
                             warn!("[Bedrock] Failed to send PlayerSpawn: {}", e);
-                            return;
+                            break;
                         }
+
+                        let connected_player = ConnectedPlayer {
+                            runtime_id,
+                            uuid: player_uuid,
+                            name: player_name.clone(),
+                            xuid: player_xuid.clone(),
+                            skin: player_skin.clone(),
+                            x: 0.5,
+                            y: 65.0 + 1.62,
+                            z: 0.5,
+                            pitch: 0.0,
+                            yaw: 180.0,
+                            head_yaw: 180.0,
+                            sneaking: false,
+                            sprinting: false,
+                            mode: ActiveGameMode::Hub,
+                            portal_cooldown_ticks: 20,
+                            parkour_checkpoint: 0,
+                            tx: tx.clone(),
+                        };
+                        world_mgr.register_player(connected_player).await;
+
                         info!(
-                            "[Zelria] Player '{}' successfully spawned in Zelria Hub!",
-                            player_name
+                            "[Zelria] Player '{}' (runtime_id={}) spawned in Zelria Grand Hub!",
+                            player_name, runtime_id
                         );
                     }
                 }
@@ -574,16 +632,75 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                 }
                 ID_TEXT => {
                     if let Some(chat_msg) = parse_text(&payload) {
-                        info!("[Chat] <{}> {}", player_name, chat_msg);
-                        let echo = encode_system_message(&format!(
-                            "§b[Hub] §f<{}> {}",
-                            player_name, chat_msg
-                        ));
-                        let _ = send_packets(&session, &[echo], compressed).await;
+                        world_mgr.handle_chat_or_command(runtime_id, &chat_msg).await;
                     }
                 }
                 ID_PLAYER_AUTH_INPUT => {
-                    // Normal 20Hz movement tick from client
+                    if spawned
+                        && let Some(input_tick) = parse_player_auth_input(&payload)
+                    {
+                        world_mgr.handle_player_input(runtime_id, input_tick).await;
+                    }
+                }
+                ID_MODAL_FORM_RESPONSE => {
+                    if let Some((form_id, Some(button_idx))) = parse_modal_form_response(&payload) {
+                        info!(
+                            "[Zelria UI] Player '{}' selected button {} on form {}",
+                            player_name, button_idx, form_id
+                        );
+                        world_mgr
+                            .handle_form_response(runtime_id, form_id, button_idx)
+                            .await;
+                    }
+                }
+                ID_INTERACT => {
+                    if let Some((action, target_id)) = parse_interact(&payload) {
+                        // Action 5 = NpcOpen, Action 6 = OpenInventory, Action 4 = InteractUpdate
+                        if matches!(action, 4 | 5 | 6) {
+                            world_mgr
+                                .handle_entity_interaction(runtime_id, target_id, false)
+                                .await;
+                        }
+                    }
+                }
+                ID_INVENTORY_TRANSACTION => {
+                    if let Some(tx_data) = parse_inventory_transaction(&payload) {
+                        match tx_data {
+                            ParsedInventoryTransaction::UseItem { block_pos: _ } => {
+                                world_mgr.open_game_selector(runtime_id).await;
+                            }
+                            ParsedInventoryTransaction::UseItemOnEntity {
+                                target_runtime_id,
+                                is_attack,
+                            } => {
+                                world_mgr
+                                    .handle_entity_interaction(
+                                        runtime_id,
+                                        target_runtime_id,
+                                        is_attack,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                }
+                ID_PLAYER_ACTION => {
+                    if let Some((action, (bx, by, bz))) = parse_player_action(&payload) {
+                        // StartDestroyBlock(0) or CreativeDestroyBlock(14) or PredictDestroyBlock(26)
+                        if matches!(action, 0 | 14 | 18 | 26 | 27) && by == 100 {
+                            let fake_tick = PlayerInputTick {
+                                pitch: 0.0,
+                                yaw: 0.0,
+                                x: bx as f32,
+                                y: 101.62,
+                                z: bz as f32,
+                                head_yaw: 0.0,
+                                start_using_item: false,
+                                punched_blocks: vec![(bx, by, bz)],
+                            };
+                            world_mgr.handle_player_input(runtime_id, fake_tick).await;
+                        }
+                    }
                 }
                 _ => {
                     debug!(
@@ -595,6 +712,10 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
                 }
             }
         }
+    }
+
+    if spawned {
+        world_mgr.unregister_player(runtime_id).await;
     }
 }
 
