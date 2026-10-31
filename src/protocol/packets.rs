@@ -966,13 +966,15 @@ pub fn encode_system_message(message: &str) -> (u16, Vec<u8>) {
 
 fn write_network_item_stack_descriptor(buf: &mut Vec<u8>, item_id: i16, count: u16, net_id: i32) {
     buf.extend_from_slice(&item_id.to_le_bytes());
-    buf.extend_from_slice(&count.to_le_bytes());
-    write_var_uint(buf, 0); // aux_value = 0
     if item_id == 0 {
+        buf.extend_from_slice(&0u16.to_le_bytes()); // stack_size = 0
+        write_var_uint(buf, 0); // aux_value = 0
         buf.push(0); // has_net_id: false
         write_var_uint(buf, 0); // block_runtime_id = 0
         write_var_uint(buf, 0); // extra_data len = 0
     } else {
+        buf.extend_from_slice(&count.to_le_bytes());
+        write_var_uint(buf, 0); // aux_value = 0
         buf.push(1); // has_net_id: true
         write_var_int(buf, net_id);
         write_var_uint(buf, 0); // block_runtime_id = 0
@@ -1001,13 +1003,12 @@ pub fn encode_player_list_add(
     write_string(&mut buf, xuid);
     write_string(&mut buf, &skin.play_fab_id);
     write_string(&mut buf, ""); // platform_chat_id
-    buf.extend_from_slice(&7i32.to_le_bytes()); // BuildPlatform::Uwp = 7
+    buf.extend_from_slice(&(-1i32).to_le_bytes()); // BuildPlatform::Unknown = -1 (7 Uwp is deprecated in 1.26.60!)
     skin.write(&mut buf);
     buf.push(0); // is_teacher: false
     buf.push(0); // is_host: false
     buf.push(0); // is_sub_client: false
-    let player_color = u32::from_be_bytes([255, 0, 200, 255]);
-    buf.extend_from_slice(&player_color.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // player_color = [0, 0, 0, 0]
 
     (ID_PLAYER_LIST, buf)
 }
@@ -1056,7 +1057,7 @@ pub fn encode_add_player(
     write_var_uint(&mut buf, 0); // actor_links len = 0
     buf.push(0); // has_passenger_block_data = false
     write_string(&mut buf, ""); // device_id
-    buf.extend_from_slice(&7i32.to_le_bytes()); // BuildPlatform::Uwp = 7
+    buf.extend_from_slice(&(-1i32).to_le_bytes()); // BuildPlatform::Unknown = -1 (7 Uwp is deprecated in 1.26.60!)
 
     (ID_ADD_PLAYER, buf)
 }
