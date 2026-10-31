@@ -437,8 +437,8 @@ pub fn encode_update_abilities(runtime_id: u64) -> (u16, Vec<u8>) {
     // Layer 0 (LAYER_BASE):
     buf.extend_from_slice(&0u16.to_le_bytes()); // serialized_layer: 0
     let abilities_set: u32 = (1 << 20) - 1;
-    // Enable DoorsAndSwitches(2), OpenContainers(3), AttackPlayers(4), AttackMobs(5), Invulnerable(8)
-    let ability_value: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8);
+    // Enable DoorsAndSwitches(2), OpenContainers(3), AttackPlayers(4), AttackMobs(5), Invulnerable(8), WalkSpeed(15)
+    let ability_value: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 15);
     buf.extend_from_slice(&abilities_set.to_le_bytes());
     buf.extend_from_slice(&ability_value.to_le_bytes());
     buf.extend_from_slice(&0.05f32.to_le_bytes()); // fly_speed
