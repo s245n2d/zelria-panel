@@ -23,9 +23,9 @@ impl Default for ServerConfig {
             server_name: "Zelria".to_string(),
             motd_line1: "§b§lZELRIA§r §8| §eMinigames & Party".to_string(),
             motd_line2: "§aPowered by ZelriaEngine".to_string(),
-            // Bedrock 1.21.x protocol version (RakNet ping displays server regardless of version)
-            protocol_version: 776,
-            minecraft_version: "1.21.60".to_string(),
+            // Matches Minecraft Bedrock 1.26.60
+            protocol_version: 2225,
+            minecraft_version: "1.26.60".to_string(),
             max_players: 1000,
             default_gamemode: "Adventure".to_string(),
         }

@@ -1,5 +1,6 @@
 pub mod config;
 pub mod game;
+pub mod nethernet;
 pub mod raknet;
 
 use tracing::info;
@@ -7,6 +8,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::ServerConfig;
 use crate::game::MinigameManager;
+use crate::nethernet::NetherNetDiscoveryServer;
 use crate::raknet::RakNetServer;
 
 #[tokio::main]
@@ -25,6 +27,9 @@ async fn main() -> std::io::Result<()> {
     let config = ServerConfig::load_or_create("zelria.toml");
     let _minigame_mgr = MinigameManager::new();
 
-    let server = RakNetServer::new(config);
-    server.run().await
+    let raknet_server = RakNetServer::new(config.clone());
+    let nethernet_server = NetherNetDiscoveryServer::new(config);
+
+    tokio::try_join!(raknet_server.run(), nethernet_server.run())?;
+    Ok(())
 }
