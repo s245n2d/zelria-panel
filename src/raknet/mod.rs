@@ -24,7 +24,9 @@ pub struct RakNetServer {
 
 impl RakNetServer {
     pub fn new(config: ServerConfig) -> Self {
-        let server_guid: u64 = rand::thread_rng().r#gen();
+        // Ensure server_guid fits within positive signed 64-bit integer (i64::MAX)
+        // because Bedrock C++ client parses the MOTD server_guid using signed 64-bit stoll.
+        let server_guid: u64 = rand::thread_rng().r#gen::<u64>() & 0x7FFF_FFFF_FFFF_FFFF;
         Self {
             config,
             server_guid,
@@ -96,7 +98,7 @@ impl RakNetServer {
                 let motd = self.build_motd_string().await;
                 let pong = build_unconnected_pong(ping_time, self.server_guid, &motd);
                 let _ = socket.send_to(&pong, peer_addr).await;
-                debug!("Answered UnconnectedPing from {}", peer_addr);
+                info!("[RakNet] Answered UnconnectedPing (0x{:02x}) from {}", packet_id, peer_addr);
             }
             ID_OPEN_CONNECTION_REQUEST_1 => {
                 if data.len() < 18 {
