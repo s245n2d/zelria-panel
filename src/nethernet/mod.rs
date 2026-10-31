@@ -1,21 +1,48 @@
+pub mod ice_router;
+pub mod identity;
+pub mod peer;
+pub mod session;
+
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
 use aes::Aes256;
+use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicU32, Ordering},
+};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
-use tracing::info;
+use tokio::sync::{Mutex, mpsc};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, trace, warn};
+use webrtc::peer_connection::RTCIceCandidateInit;
 
 use crate::config::ServerConfig;
+use crate::nethernet::ice_router::{IceRouter, IceSocket};
+use crate::nethernet::identity::create_identity_key;
+use crate::nethernet::peer::{NetherNetState, negotiate, negotiate_direct};
+use crate::nethernet::session::{IncomingSession, NetherNetSession};
+use crate::protocol::{
+    decode_batch, encode_batch,
+    packets::*,
+    world::encode_lobby_chunk,
+};
 
 pub const DISCOVERY_PORT: u16 = 7551;
 const CHECKSUM_SIZE: usize = 32;
 const HEADER_SIZE: usize = 18;
 const REQUEST_PACKET: u16 = 0;
 const RESPONSE_PACKET: u16 = 1;
+const MESSAGE_PACKET: u16 = 2;
 const SERVER_DATA_VERSION: u8 = 7;
+
+type ConnectionKey = (u64, u64);
 
 static KEY: LazyLock<[u8; 32]> = LazyLock::new(|| {
     let mut hasher = Sha256::new();
@@ -27,20 +54,69 @@ pub struct NetherNetDiscoveryServer {
     config: ServerConfig,
     network_id: u64,
     advertisement_id: u64,
+    state: NetherNetState,
+    incoming_rx: Mutex<mpsc::Receiver<IncomingSession>>,
+    lan_candidates: Arc<Mutex<HashMap<ConnectionKey, mpsc::UnboundedSender<RTCIceCandidateInit>>>>,
+    online_players: Arc<AtomicU32>,
 }
 
 impl NetherNetDiscoveryServer {
-    pub fn new(config: ServerConfig) -> Self {
+    pub async fn new(
+        config: ServerConfig,
+        ice_socket: IceSocket,
+        online_players: Arc<AtomicU32>,
+    ) -> std::io::Result<Self> {
         let mut rng = rand::thread_rng();
-        Self {
+        let stop_token = CancellationToken::new();
+        let ice_router = Arc::new(IceRouter::bind(ice_socket, stop_token.clone()).await?);
+        let ice_local_addr = ice_router.public_addr();
+        let (incoming_tx, incoming_rx) = mpsc::channel(128);
+        let identity_key = create_identity_key();
+
+        let state = NetherNetState {
+            incoming: incoming_tx,
+            identity_key,
+            stun_servers: Arc::new(Vec::new()),
+            ice_local_addr,
+            external_ip: None,
+            ice_router,
+            stop_token,
+        };
+
+        Ok(Self {
             config,
             network_id: rng.r#gen(),
             advertisement_id: rng.r#gen(),
-        }
+            state,
+            incoming_rx: Mutex::new(incoming_rx),
+            lan_candidates: Arc::new(Mutex::new(HashMap::new())),
+            online_players,
+        })
     }
 
     pub async fn run(&self) -> std::io::Result<()> {
-        tokio::try_join!(self.run_udp_discovery(), self.run_http_signaling())?;
+        tokio::try_join!(
+            self.run_udp_discovery(),
+            self.run_http_signaling(),
+            self.run_session_acceptor()
+        )?;
+        Ok(())
+    }
+
+    async fn run_session_acceptor(&self) -> std::io::Result<()> {
+        loop {
+            let Some((session, addr)) = self.incoming_rx.lock().await.recv().await else {
+                break;
+            };
+            let online_players = self.online_players.clone();
+            tokio::spawn(async move {
+                online_players.fetch_add(1, Ordering::Relaxed);
+                info!("[Zelria] Starting Bedrock session handler for {}", addr);
+                handle_bedrock_session(session).await;
+                online_players.fetch_sub(1, Ordering::Relaxed);
+                info!("[Zelria] Bedrock session ended for {}", addr);
+            });
+        }
         Ok(())
     }
 
@@ -55,28 +131,64 @@ impl NetherNetDiscoveryServer {
         loop {
             let (mut stream, peer_addr) = listener.accept().await?;
             let cfg = self.config.clone();
+            let state = self.state.clone();
+            let online_players = self.online_players.clone();
+
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                let Ok(n) = stream.read(&mut buf).await else {
+                let mut buf = Vec::with_capacity(8192);
+                let mut temp = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_length = 0usize;
+
+                loop {
+                    let Ok(n) = stream.read(&mut temp).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&temp[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let h_end = pos + 4;
+                            header_end = Some(h_end);
+                            let headers_str = String::from_utf8_lossy(&buf[..h_end]);
+                            for line in headers_str.lines() {
+                                if let Some((k, v)) = line.split_once(':')
+                                    && k.trim().eq_ignore_ascii_case("content-length")
+                                    && let Ok(len) = v.trim().parse::<usize>()
+                                {
+                                    content_length = len;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(h_end) = header_end
+                        && buf.len() >= h_end + content_length
+                    {
+                        break;
+                    }
+                    if buf.len() > 256 * 1024 {
+                        return;
+                    }
+                }
+
+                let Some(h_end) = header_end else {
                     return;
                 };
-                if n == 0 {
-                    return;
-                }
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req.lines().next().unwrap_or("");
-                info!(
-                    "[NetherNet HTTP] Request from {}: {}",
-                    peer_addr, first_line
-                );
+                let headers_str = String::from_utf8_lossy(&buf[..h_end]);
+                let first_line = headers_str.lines().next().unwrap_or("");
+                info!("[NetherNet HTTP] Request from {}: {}", peer_addr, first_line);
 
                 if first_line.starts_with("GET /v1/join") {
+                    let online = online_players.load(Ordering::Relaxed);
                     let body = format!(
-                        r#"{{"name":"{}","protocol":{},"version":"{}","level":"{}","players":0,"maxPlayers":{},"gameType":2}}"#,
+                        r#"{{"name":"{}","protocol":{},"version":"{}","level":"{}","players":{},"maxPlayers":{},"gameType":2}}"#,
                         cfg.motd_line1,
                         cfg.protocol_version,
                         cfg.minecraft_version,
                         cfg.motd_line2,
+                        online,
                         cfg.max_players
                     );
                     let resp = format!(
@@ -85,13 +197,72 @@ impl NetherNetDiscoveryServer {
                         body
                     );
                     let _ = stream.write_all(resp.as_bytes()).await;
-                } else {
-                    let body = "NetherNet SDP negotiation pending implementation";
-                    let resp = format!(
-                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
+                } else if first_line.starts_with("POST /v1/join/") {
+                    let body_bytes = &buf[h_end..];
+                    let Ok(offer) = String::from_utf8(body_bytes.to_vec()) else {
+                        let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        return;
+                    };
+
+                    // Extract advertised IP from Host header or local stream address
+                    let mut advertised_ip: Option<IpAddr> = None;
+                    for line in headers_str.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("host")
+                        {
+                            let host_val = v.trim();
+                            let ip_part = host_val.split(':').next().unwrap_or(host_val);
+                            if let Ok(ip) = ip_part.parse::<IpAddr>() {
+                                advertised_ip = Some(ip);
+                            }
+                        }
+                    }
+                    if advertised_ip.is_none()
+                        && let Ok(local_addr) = stream.local_addr()
+                        && !local_addr.ip().is_unspecified()
+                    {
+                        advertised_ip = Some(local_addr.ip());
+                    }
+
+                    info!(
+                        "[NetherNet HTTP] Negotiating SDP offer ({} bytes) for {} (advertised_ip: {:?})",
+                        offer.len(),
+                        peer_addr,
+                        advertised_ip
                     );
+
+                    match Box::pin(negotiate_direct(&state, peer_addr, &offer, advertised_ip)).await
+                    {
+                        Ok((answer, _session)) => {
+                            info!(
+                                "[NetherNet HTTP] Returning SDP answer ({} bytes) to {}",
+                                answer.len(),
+                                peer_addr
+                            );
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                answer.len(),
+                                answer
+                            );
+                            let _ = stream.write_all(resp.as_bytes()).await;
+                        }
+                        Err(err) => {
+                            warn!(
+                                "[NetherNet HTTP] SDP negotiation failed for {}: {}",
+                                peer_addr, err
+                            );
+                            let resp = format!(
+                                "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                err.len(),
+                                err
+                            );
+                            let _ = stream.write_all(resp.as_bytes()).await;
+                        }
+                    }
+                } else {
+                    let resp =
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                     let _ = stream.write_all(resp.as_bytes()).await;
                 }
             });
@@ -100,37 +271,394 @@ impl NetherNetDiscoveryServer {
 
     async fn run_udp_discovery(&self) -> std::io::Result<()> {
         let bind_addr = format!("{}:{}", self.config.bind_address, DISCOVERY_PORT);
-        let socket = UdpSocket::bind(&bind_addr).await?;
+        let socket = Arc::new(UdpSocket::bind(&bind_addr).await?);
         socket.set_broadcast(true)?;
         info!(
             "ZelriaEngine NetherNet LAN Discovery bound to {} (Network ID: {:016x})",
             bind_addr, self.network_id
         );
 
-        let mut buf = vec![0u8; 2048];
+        let mut buf = vec![0u8; 65535];
         loop {
             let (len, peer_addr) = socket.recv_from(&mut buf).await?;
             if len == 0 {
                 continue;
             }
-            if is_discovery_request(&buf[..len]) {
-                let response = encode_response(
-                    self.network_id,
-                    self.advertisement_id,
-                    &self.config.motd_line1,
-                    &self.config.motd_line2,
-                    self.config.protocol_version as i32,
-                    &self.config.minecraft_version,
-                    2, // Adventure
-                    0, // Online players
-                    self.config.max_players,
-                    false,
-                    true,
-                );
-                let _ = socket.send_to(&response, peer_addr).await;
-                info!("[NetherNet] Answered LAN discovery request (UDP 7551) from {}", peer_addr);
+            match decode_lan_packet(&buf[..len]) {
+                Some(LanPacket::Request) => {
+                    let online = self.online_players.load(Ordering::Relaxed);
+                    let response = encode_response(
+                        self.network_id,
+                        self.advertisement_id,
+                        &self.config.motd_line1,
+                        &self.config.motd_line2,
+                        self.config.protocol_version as i32,
+                        &self.config.minecraft_version,
+                        2, // Adventure
+                        online,
+                        self.config.max_players,
+                        false,
+                        true,
+                    );
+                    let _ = socket.send_to(&response, peer_addr).await;
+                    trace!(
+                        "[NetherNet] Answered LAN discovery request (UDP 7551) from {}",
+                        peer_addr
+                    );
+                }
+                Some(LanPacket::Message {
+                    sender_id,
+                    recipient_id,
+                    data,
+                }) if recipient_id == self.network_id => {
+                    self.handle_lan_signal(&socket, peer_addr, sender_id, data)
+                        .await;
+                }
+                _ => {}
             }
         }
+    }
+
+    async fn handle_lan_signal(
+        &self,
+        socket: &Arc<UdpSocket>,
+        address: SocketAddr,
+        sender_id: u64,
+        data: String,
+    ) {
+        if data == "Ping" {
+            return;
+        }
+        let mut parts = data.splitn(3, ' ');
+        let (Some(signal_type), Some(connection_id_str), Some(payload)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return;
+        };
+        let Ok(connection_id) = connection_id_str.parse::<u64>() else {
+            return;
+        };
+        let key = (sender_id, connection_id);
+
+        match signal_type {
+            "CONNECTREQUEST" => {
+                info!(
+                    "[NetherNet LAN] Accepted CONNECTREQUEST from {} (conn_id: {})",
+                    address, connection_id
+                );
+                let (candidate_tx, candidate_rx) = mpsc::unbounded_channel();
+                self.lan_candidates.lock().await.insert(key, candidate_tx);
+
+                let state = self.state.clone();
+                let socket = socket.clone();
+                let candidates = self.lan_candidates.clone();
+                let offer = payload.to_owned();
+                let network_id = self.network_id;
+
+                tokio::spawn(async move {
+                    let signal =
+                        match Box::pin(negotiate(&state, address, &offer, Some(candidate_rx))).await
+                        {
+                            Ok((answer, _session)) => {
+                                format!("CONNECTRESPONSE {connection_id} {answer}")
+                            }
+                            Err(error) => {
+                                warn!(
+                                    "[NetherNet LAN] Negotiation with {} failed: {}",
+                                    address, error
+                                );
+                                format!("CONNECTERROR {connection_id} 11")
+                            }
+                        };
+                    let response = encode_message(network_id, sender_id, &signal);
+                    let _ = socket.send_to(&response, address).await;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    candidates.lock().await.remove(&key);
+                });
+            }
+            "CANDIDATEADD" => {
+                let candidate =
+                    serde_json::from_str(payload).unwrap_or_else(|_| RTCIceCandidateInit {
+                        candidate: payload.to_owned(),
+                        ..Default::default()
+                    });
+                if let Some(sender) = self.lan_candidates.lock().await.get(&key) {
+                    let _ = sender.send(candidate);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn send_packets(
+    session: &NetherNetSession,
+    packets: &[(u16, Vec<u8>)],
+    compressed: bool,
+) -> Result<(), String> {
+    let batch = encode_batch(packets, compressed);
+    session.send(Bytes::from(batch)).await
+}
+
+async fn handle_bedrock_session(session: Arc<NetherNetSession>) {
+    let peer_addr = session.address();
+    let mut compressed = false;
+    let mut player_name = String::from("Player");
+    let mut spawned = false;
+
+    while let Some(batch_bytes) = session.recv().await {
+        let packets = match decode_batch(&batch_bytes, compressed) {
+            Ok(p) => p,
+            Err(err) => {
+                warn!(
+                    "[Bedrock] Failed to decode batch ({} bytes, compressed={}) from {}: {}",
+                    batch_bytes.len(),
+                    compressed,
+                    peer_addr,
+                    err
+                );
+                continue;
+            }
+        };
+
+        for pkt in packets {
+            let packet_id = pkt.id;
+            let payload = pkt.payload;
+            match packet_id {
+                ID_REQUEST_NETWORK_SETTINGS => {
+                    let client_proto = parse_request_network_settings(&payload).unwrap_or(0);
+                    info!(
+                        "[Bedrock] SRequestNetworkSettings from {} (protocol: {})",
+                        peer_addr, client_proto
+                    );
+                    let net_settings = encode_network_settings(256);
+                    if let Err(e) = send_packets(&session, &[net_settings], false).await {
+                        warn!("[Bedrock] Failed to send CNetworkSettings: {}", e);
+                        return;
+                    }
+                    compressed = true;
+                }
+                ID_LOGIN => {
+                    match parse_login(&payload) {
+                        Ok(info) => {
+                            player_name = info.display_name.clone();
+                            info!(
+                                "[Bedrock] Player '{}' (XUID: {}, UUID: {}) logging in from {}!",
+                                info.display_name, info.xuid, info.uuid, peer_addr
+                            );
+                        }
+                        Err(e) => {
+                            warn!(
+                                "[Bedrock] Login parse fallback for {}: {}",
+                                peer_addr, e
+                            );
+                        }
+                    }
+
+                    let login_success = encode_play_status(PLAY_STATUS_LOGIN_SUCCESS);
+                    let packs_info = encode_resource_packs_info();
+                    if let Err(e) =
+                        send_packets(&session, &[login_success, packs_info], compressed).await
+                    {
+                        warn!("[Bedrock] Failed to send LoginSuccess/ResourcePacksInfo: {}", e);
+                        return;
+                    }
+                }
+                ID_RESOURCE_PACK_CLIENT_RESPONSE => {
+                    let Some(status) = parse_resource_pack_response(&payload) else {
+                        continue;
+                    };
+                    info!(
+                        "[Bedrock] SResourcePackClientResponse (status={}) from '{}'",
+                        status, player_name
+                    );
+                    if status == 3 {
+                        // STATUS_HAVE_ALL_PACKS -> send ResourcePackStack
+                        let stack = encode_resource_pack_stack("1.26.60");
+                        if let Err(e) = send_packets(&session, &[stack], compressed).await {
+                            warn!("[Bedrock] Failed to send ResourcePackStack: {}", e);
+                            return;
+                        }
+                    } else if status == 4 {
+                        // STATUS_COMPLETED -> send StartGame & registries
+                        info!(
+                            "[Bedrock] Sending StartGame & world registries to '{}'...",
+                            player_name
+                        );
+                        let runtime_id = 1u64;
+                        let init_packets = vec![
+                            encode_jigsaw_structure_data(),
+                            encode_voxel_shapes(),
+                            encode_start_game(
+                                runtime_id,
+                                0.5,
+                                65.0,
+                                0.5,
+                                "1.26.60",
+                                "Zelria Network",
+                            ),
+                            encode_biome_definition_list(),
+                            encode_item_registry(),
+                            encode_creative_content(),
+                            encode_crafting_data(),
+                            encode_set_actor_data(runtime_id),
+                            encode_update_abilities(runtime_id),
+                            encode_update_attributes(runtime_id),
+                        ];
+                        for pkt in init_packets {
+                            if let Err(e) = send_packets(&session, &[pkt], compressed).await {
+                                warn!("[Bedrock] Failed to send init packet: {}", e);
+                                return;
+                            }
+                        }
+                    }
+                }
+                ID_REQUEST_CHUNK_RADIUS => {
+                    let req_radius = parse_request_chunk_radius(&payload).unwrap_or(4);
+                    let radius = req_radius.clamp(2, 4);
+                    info!(
+                        "[Bedrock] SRequestChunkRadius (req={}, clamped={}) from '{}'",
+                        req_radius, radius, player_name
+                    );
+
+                    let radius_updated = encode_chunk_radius_updated(radius);
+                    let publisher_update = encode_network_chunk_publisher_update(
+                        0,
+                        65,
+                        0,
+                        (radius as u32) * 16,
+                    );
+                    if let Err(e) =
+                        send_packets(&session, &[radius_updated, publisher_update], compressed)
+                            .await
+                    {
+                        warn!("[Bedrock] Failed to send ChunkRadiusUpdated: {}", e);
+                        return;
+                    }
+
+                    if !spawned {
+                        spawned = true;
+                        let mut chunk_packets = Vec::new();
+                        for cx in -radius..=radius {
+                            for cz in -radius..=radius {
+                                chunk_packets.push(encode_lobby_chunk(cx, cz));
+                            }
+                        }
+                        if let Err(e) = send_packets(&session, &chunk_packets, compressed).await {
+                            warn!("[Bedrock] Failed to send lobby chunks: {}", e);
+                            return;
+                        }
+
+                        let spawn_status = encode_play_status(PLAY_STATUS_PLAYER_SPAWN);
+                        let welcome_msg = encode_system_message(&format!(
+                            "§b§lZELRIA§r §8>> §aようこそ §e{}§a さん！ Zelria Minigame Hub へ接続しました！",
+                            player_name
+                        ));
+                        if let Err(e) =
+                            send_packets(&session, &[spawn_status, welcome_msg], compressed).await
+                        {
+                            warn!("[Bedrock] Failed to send PlayerSpawn: {}", e);
+                            return;
+                        }
+                        info!(
+                            "[Zelria] Player '{}' successfully spawned in Zelria Hub!",
+                            player_name
+                        );
+                    }
+                }
+                ID_SET_LOCAL_PLAYER_AS_INITIALIZED => {
+                    info!(
+                        "[Zelria] Player '{}' finished client initialization!",
+                        player_name
+                    );
+                }
+                ID_TEXT => {
+                    if let Some(chat_msg) = parse_text(&payload) {
+                        info!("[Chat] <{}> {}", player_name, chat_msg);
+                        let echo = encode_system_message(&format!(
+                            "§b[Hub] §f<{}> {}",
+                            player_name, chat_msg
+                        ));
+                        let _ = send_packets(&session, &[echo], compressed).await;
+                    }
+                }
+                ID_PLAYER_AUTH_INPUT => {
+                    // Normal 20Hz movement tick from client
+                }
+                _ => {
+                    debug!(
+                        "[Bedrock] Unhandled packet ID {} ({} bytes) from '{}'",
+                        packet_id,
+                        payload.len(),
+                        player_name
+                    );
+                }
+            }
+        }
+    }
+}
+
+enum LanPacket {
+    Request,
+    Message {
+        sender_id: u64,
+        recipient_id: u64,
+        data: String,
+    },
+}
+
+fn decode_lan_packet(data: &[u8]) -> Option<LanPacket> {
+    let encrypted = data.get(CHECKSUM_SIZE..)?;
+    if encrypted.is_empty() || encrypted.len() % 16 != 0 {
+        return None;
+    }
+
+    let mut payload = encrypted.to_vec();
+    decrypt(&mut payload);
+    let padding = usize::from(*payload.last()?);
+    if padding == 0
+        || padding > 16
+        || payload.len() < padding
+        || payload[payload.len() - padding..]
+            .iter()
+            .any(|&b| usize::from(b) != padding)
+    {
+        return None;
+    }
+    payload.truncate(payload.len() - padding);
+
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(KEY.as_slice()).ok()?;
+    mac.update(&payload);
+    mac.verify_slice(data.get(..CHECKSUM_SIZE)?).ok()?;
+
+    if payload.len() < 20 {
+        return None;
+    }
+    let declared_length = usize::from(u16::from_le_bytes(payload.get(..2)?.try_into().ok()?));
+    if ![payload.len(), payload.len() - 2].contains(&declared_length)
+        || payload.get(12..20)? != [0; 8]
+    {
+        return None;
+    }
+    let packet_id = u16::from_le_bytes(payload.get(2..4)?.try_into().ok()?);
+    let sender_id = u64::from_le_bytes(payload.get(4..12)?.try_into().ok()?);
+    let body = payload.get(20..)?;
+    match packet_id {
+        REQUEST_PACKET if body.is_empty() => Some(LanPacket::Request),
+        MESSAGE_PACKET => {
+            let recipient_id = u64::from_le_bytes(body.get(..8)?.try_into().ok()?);
+            let length = u32::from_le_bytes(body.get(8..12)?.try_into().ok()?) as usize;
+            let data = body.get(12..12usize.checked_add(length)?)?;
+            if body.len() != 12 + length {
+                return None;
+            }
+            Some(LanPacket::Message {
+                sender_id,
+                recipient_id,
+                data: String::from_utf8(data.to_vec()).ok()?,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -193,6 +721,15 @@ fn encode_response(
     encode_packet(RESPONSE_PACKET, network_id, &body)
 }
 
+fn encode_message(network_id: u64, recipient_id: u64, data: &str) -> Vec<u8> {
+    let length = data.len() as u32;
+    let mut body = Vec::with_capacity(8 + 4 + data.len());
+    body.extend_from_slice(&recipient_id.to_le_bytes());
+    body.extend_from_slice(&length.to_le_bytes());
+    body.extend_from_slice(data.as_bytes());
+    encode_packet(MESSAGE_PACKET, network_id, &body)
+}
+
 fn encode_packet(packet_id: u16, network_id: u64, body: &[u8]) -> Vec<u8> {
     let packet_length = (2 + HEADER_SIZE + body.len()) as u16;
     let mut payload = Vec::with_capacity((packet_length as usize) + 16);
@@ -214,40 +751,6 @@ fn encode_packet(packet_id: u16, network_id: u64, body: &[u8]) -> Vec<u8> {
     response.extend_from_slice(&checksum);
     response.extend_from_slice(&payload);
     response
-}
-
-fn is_discovery_request(data: &[u8]) -> bool {
-    if data.len() <= CHECKSUM_SIZE {
-        return false;
-    }
-    let encrypted = &data[CHECKSUM_SIZE..];
-    if encrypted.is_empty() || encrypted.len() % 16 != 0 {
-        return false;
-    }
-    let mut payload = encrypted.to_vec();
-    decrypt(&mut payload);
-    let padding = *payload.last().unwrap() as usize;
-    if padding == 0 || padding > 16 || payload.len() < padding {
-        return false;
-    }
-    if payload[payload.len() - padding..]
-        .iter()
-        .any(|&b| (b as usize) != padding)
-    {
-        return false;
-    }
-    payload.truncate(payload.len() - padding);
-
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(KEY.as_slice()).unwrap();
-    mac.update(&payload);
-    if mac.verify_slice(&data[..CHECKSUM_SIZE]).is_err() {
-        return false;
-    }
-    if payload.len() < 20 {
-        return false;
-    }
-    let packet_id = u16::from_le_bytes([payload[2], payload[3]]);
-    packet_id == REQUEST_PACKET
 }
 
 fn encrypt(data: &mut [u8]) {

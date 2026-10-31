@@ -1,0 +1,261 @@
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use p384::ecdsa::SigningKey;
+use tokio::sync::{Mutex, mpsc};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, trace, warn};
+use webrtc::{
+    data_channel::DataChannel,
+    peer_connection::{
+        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfiguration,
+        RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceCandidateType, RTCIceConnectionState,
+        RTCIceGatheringState, RTCIceServer, RTCPeerConnectionState, RTCSessionDescription,
+        SettingEngineBuilder,
+    },
+};
+
+use super::{
+    ice_router::{IceRouter, proxy_answer, proxy_offer},
+    identity::{add_server_identity, strip_client_identity},
+    session::{IncomingSession, NetherNetSession},
+};
+
+#[derive(Clone)]
+pub struct NetherNetState {
+    pub incoming: mpsc::Sender<IncomingSession>,
+    pub identity_key: Arc<SigningKey>,
+    pub stun_servers: Arc<Vec<String>>,
+    pub ice_local_addr: SocketAddr,
+    pub external_ip: Option<IpAddr>,
+    pub ice_router: Arc<IceRouter>,
+    pub stop_token: CancellationToken,
+}
+
+pub async fn negotiate(
+    state: &NetherNetState,
+    address: SocketAddr,
+    offer: &str,
+    candidates: Option<mpsc::UnboundedReceiver<RTCIceCandidateInit>>,
+) -> Result<(String, Arc<NetherNetSession>), String> {
+    Box::pin(negotiate_inner(state, address, offer, candidates, None)).await
+}
+
+pub async fn negotiate_direct(
+    state: &NetherNetState,
+    address: SocketAddr,
+    offer: &str,
+    advertised_ip: Option<IpAddr>,
+) -> Result<(String, Arc<NetherNetSession>), String> {
+    Box::pin(negotiate_inner(state, address, offer, None, advertised_ip)).await
+}
+
+async fn negotiate_inner(
+    state: &NetherNetState,
+    address: SocketAddr,
+    offer: &str,
+    candidates: Option<mpsc::UnboundedReceiver<RTCIceCandidateInit>>,
+    advertised_ip: Option<IpAddr>,
+) -> Result<(String, Arc<NetherNetSession>), String> {
+    let signaling = if candidates.is_some() { "LAN" } else { "HTTP" };
+    let direct_ip = candidates.is_none();
+    let advertised_ip = state.external_ip.or(advertised_ip);
+    let offer = strip_client_identity(offer);
+
+    let gathering_notify = Arc::new(tokio::sync::Notify::new());
+    let handler = Arc::new(NetherNetEventHandler {
+        session: Mutex::new(None),
+        address,
+        gathering_notify: gathering_notify.clone(),
+    });
+
+    let configuration = rtc_configuration(&state.stun_servers);
+
+    let (offer, remote_candidates) = if direct_ip {
+        proxy_offer(&offer, state.ice_router.internal_addr())
+    } else {
+        (offer, Vec::new())
+    };
+    let peer = Box::pin(build_peer(
+        state,
+        configuration,
+        handler.clone(),
+        direct_ip,
+        advertised_ip,
+    ))
+    .await?;
+    let session = Arc::new(NetherNetSession::new(
+        peer.clone(),
+        address,
+        state.incoming.clone(),
+    ));
+    *handler.session.lock().await = Some(session.clone());
+
+    let mut candidate_task = None;
+    let result: Result<String, String> = async {
+        let offer = RTCSessionDescription::offer(offer).map_err(|error| error.to_string())?;
+        peer.set_remote_description(offer)
+            .await
+            .map_err(|error| error.to_string())?;
+        if let Some(mut candidates) = candidates {
+            let peer = peer.clone();
+            candidate_task = Some(tokio::spawn(async move {
+                while let Some(candidate) = candidates.recv().await {
+                    if let Err(error) = peer.add_ice_candidate(candidate).await {
+                        debug!("Failed to add NetherNet LAN ICE candidate: {error}");
+                    }
+                }
+            }));
+        }
+        let answer = peer
+            .create_answer(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        peer.set_local_description(answer)
+            .await
+            .map_err(|error| error.to_string())?;
+        let _ = tokio::time::timeout(Duration::from_secs(2), gathering_notify.notified()).await;
+        let answer = peer
+            .local_description()
+            .await
+            .ok_or_else(|| "WebRTC did not produce a local description".to_string())?;
+        let answer = remove_component_two_candidates(&answer.sdp);
+        let answer = if direct_ip {
+            let (answer, ufrag, internal) = proxy_answer(
+                &answer,
+                advertised_ip,
+                state.ice_router.public_addr().port(),
+            )?;
+            session.set_ice_route(
+                state
+                    .ice_router
+                    .register(ufrag, internal, remote_candidates),
+            );
+            answer
+        } else {
+            answer
+        };
+        info!(%address, signaling, "Completed NetherNet negotiation");
+
+        add_server_identity(&answer, &state.identity_key)
+    }
+    .await;
+
+    match result {
+        Ok(answer) => Ok((answer, session)),
+        Err(error) => {
+            if let Some(task) = candidate_task {
+                task.abort();
+            }
+            *handler.session.lock().await = None;
+            session.close().await;
+            Err(error)
+        }
+    }
+}
+
+async fn build_peer(
+    state: &NetherNetState,
+    configuration: RTCConfiguration,
+    handler: Arc<NetherNetEventHandler>,
+    direct_ip: bool,
+    advertised_ip: Option<IpAddr>,
+) -> Result<Arc<dyn PeerConnection>, String> {
+    let ice_bind_addr = if direct_ip {
+        SocketAddr::new(state.ice_router.internal_addr().ip(), 0)
+    } else {
+        SocketAddr::new(state.ice_local_addr.ip(), 0)
+    };
+    let mut setting_engine_builder = SettingEngineBuilder::default();
+    if direct_ip
+        && let Some(external_ip) = advertised_ip
+    {
+        setting_engine_builder = setting_engine_builder
+            .with_nat_1to1_ips(vec![external_ip.to_string()], RTCIceCandidateType::Host);
+    }
+    let setting_engine = setting_engine_builder.build();
+    Ok(Arc::new(
+        Box::pin(
+            PeerConnectionBuilder::new()
+                .with_configuration(configuration)
+                .with_setting_engine(setting_engine)
+                .with_handler(handler)
+                .with_udp_addrs(vec![ice_bind_addr])
+                .build(),
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    ))
+}
+
+fn rtc_configuration(stun_servers: &[String]) -> RTCConfiguration {
+    if stun_servers.is_empty() {
+        RTCConfigurationBuilder::default().build()
+    } else {
+        RTCConfigurationBuilder::default()
+            .with_ice_servers(vec![RTCIceServer {
+                urls: stun_servers.to_vec(),
+                ..Default::default()
+            }])
+            .build()
+    }
+}
+
+struct NetherNetEventHandler {
+    session: Mutex<Option<Arc<NetherNetSession>>>,
+    address: SocketAddr,
+    gathering_notify: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl PeerConnectionEventHandler for NetherNetEventHandler {
+    async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
+        if let Some(session) = self.session.lock().await.as_ref()
+            && let Err(error) = session.attach_channel(channel).await
+        {
+            warn!("Rejected NetherNet data channel: {error}");
+            session.close().await;
+        }
+    }
+
+    async fn on_connection_state_change(&self, connection_state: RTCPeerConnectionState) {
+        trace!(?connection_state, address = %self.address, "NetherNet peer connection state changed");
+        if matches!(
+            connection_state,
+            RTCPeerConnectionState::Failed
+                | RTCPeerConnectionState::Disconnected
+                | RTCPeerConnectionState::Closed
+        ) && let Some(session) = self.session.lock().await.as_ref()
+        {
+            session.mark_closed();
+        }
+    }
+
+    async fn on_ice_connection_state_change(&self, connection_state: RTCIceConnectionState) {
+        trace!(?connection_state, address = %self.address, "NetherNet ICE connection state changed");
+    }
+
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        trace!(?state, address = %self.address, "NetherNet ICE gathering state changed");
+        if state == RTCIceGatheringState::Complete {
+            self.gathering_notify.notify_waiters();
+        }
+    }
+}
+
+fn remove_component_two_candidates(sdp: &str) -> String {
+    let mut filtered = String::with_capacity(sdp.len());
+    for line in sdp.lines().filter(|line| {
+        line.strip_prefix("a=candidate:")
+            .and_then(|candidate| candidate.split_whitespace().nth(1))
+            != Some("2")
+    }) {
+        filtered.push_str(line);
+        filtered.push_str("\r\n");
+    }
+    filtered
+}
