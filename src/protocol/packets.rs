@@ -388,8 +388,8 @@ pub fn encode_set_actor_data(runtime_id: u64) -> (u16, Vec<u8>) {
     // 5 metadata entries: FLAGS(0), FLAGS_TWO(92), SCALE(38), WIDTH(53), HEIGHT(54)
     write_var_uint(&mut buf, 5);
 
-    // 1. FLAGS (key = 0, type = 7 Int64): HAS_GRAVITY(48) | CLIMB(19) | HAS_COLLISION(47) | BREATHING(35)
-    let flags: i64 = (1i64 << 48) | (1i64 << 19) | (1i64 << 47) | (1i64 << 35);
+    // 1. FLAGS (key = 0, type = 7 Int64): HAS_GRAVITY(49) | HAS_COLLISION(48) | CLIMB(19) | BREATHING(35)
+    let flags: i64 = (1i64 << 49) | (1i64 << 48) | (1i64 << 19) | (1i64 << 35);
     write_var_uint(&mut buf, 0);
     write_var_uint(&mut buf, 7);
     buf.push(7);
@@ -437,8 +437,8 @@ pub fn encode_update_abilities(runtime_id: u64) -> (u16, Vec<u8>) {
     // Layer 0 (LAYER_BASE):
     buf.extend_from_slice(&0u16.to_le_bytes()); // serialized_layer: 0
     let abilities_set: u32 = (1 << 20) - 1;
-    // Enable DoorsAndSwitches(2), OpenContainers(3), AttackPlayers(4), AttackMobs(5), Invulnerable(8), WalkSpeed(15)
-    let ability_value: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 15);
+    // Enable DoorsAndSwitches(2), OpenContainers(3), AttackPlayers(4), AttackMobs(5), Invulnerable(8)
+    let ability_value: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8);
     buf.extend_from_slice(&abilities_set.to_le_bytes());
     buf.extend_from_slice(&ability_value.to_le_bytes());
     buf.extend_from_slice(&0.05f32.to_le_bytes()); // fly_speed
