@@ -54,6 +54,7 @@ pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
 pub const ID_NETWORK_SETTINGS: u16 = 143;
 pub const ID_PLAYER_AUTH_INPUT: u16 = 144;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
+pub const ID_PACKET_VIOLATION_WARNING: u16 = 156;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_REQUEST_NETWORK_SETTINGS: u16 = 193;
@@ -563,6 +564,16 @@ pub fn parse_player_action(payload: &[u8]) -> Option<(i32, (i32, i32, i32))> {
     Some((action, pos))
 }
 
+/// Parses `SPacketViolationWarning` (`156`): returns `(violation_type, severity, packet_id, context)`
+pub fn parse_packet_violation_warning(payload: &[u8]) -> Option<(i32, i32, i32, String)> {
+    let mut cursor = Cursor::new(payload);
+    let v_type = read_var_int(&mut cursor)?;
+    let severity = read_var_int(&mut cursor)?;
+    let pkt_id = read_var_int(&mut cursor)?;
+    let ctx = read_string(&mut cursor).unwrap_or_default();
+    Some((v_type, severity, pkt_id, ctx))
+}
+
 #[derive(Debug, Clone)]
 pub enum ParsedInventoryTransaction {
     UseItem { block_pos: (i32, i32, i32) },
@@ -813,10 +824,7 @@ pub fn write_actor_metadata_and_props(buf: &mut Vec<u8>, nametag: Option<&str>) 
     let entry_count = if nametag.is_some() { 7 } else { 5 };
     write_var_uint(buf, entry_count);
 
-    // 1. FLAGS (key = 0, type = 7 Int64):
-    // HAS_GRAVITY(49) | HAS_COLLISION(48) | CLIMB(19) | BREATHING(35) | SHOW_NAME(14) | ALWAYS_SHOW_NAME(15)
-    let flags: i64 =
-        (1i64 << 49) | (1i64 << 48) | (1i64 << 19) | (1i64 << 35) | (1i64 << 14) | (1i64 << 15);
+    let flags: i64 = (1i64 << 49) | (1i64 << 48) | (1i64 << 19) | (1i64 << 35);
     write_var_uint(buf, 0);
     write_var_uint(buf, 7);
     buf.push(7);
@@ -1174,8 +1182,8 @@ pub fn encode_hub_inventory() -> (u16, Vec<u8>) {
         write_network_item_stack_descriptor(&mut buf, 0, 0, 0);
     }
 
-    // full_container_name: ContainerName::HotbarAndInventory (28) or Dynamic (0), dynamic_id = None (0)
-    buf.push(0); // ContainerName::AnvilInput = 0
+    // full_container_name: ContainerName::Inventory (29), dynamic_id = None (0)
+    buf.push(29); // ContainerName::Inventory = 29
     buf.push(0); // dynamic_id: Option::None
     // storage_item: empty
     write_network_item_stack_descriptor(&mut buf, 0, 0, 0);

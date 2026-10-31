@@ -205,14 +205,14 @@ fn write_subchunk_from_blocks(buf: &mut Vec<u8>, blocks: &[u32; 4096]) {
         indices[i] = pos;
     }
 
-    let bits_per_entry: u8 = if palette.len() <= 2 {
-        1
-    } else if palette.len() <= 4 {
-        2
-    } else if palette.len() <= 16 {
-        4
-    } else {
-        8
+    let bits_per_entry: u8 = match palette.len() {
+        0..=2 => 1,
+        3..=4 => 2,
+        5..=8 => 3,
+        9..=16 => 4,
+        17..=32 => 5,
+        33..=64 => 6,
+        _ => 8,
     };
 
     buf.push((bits_per_entry << 1) | 1);

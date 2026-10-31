@@ -98,21 +98,32 @@ impl WorldManager {
     /// and broadcasts the new player to all existing players.
     pub async fn register_player(&self, player: ConnectedPlayer) {
         let rid = player.runtime_id;
-        let mut init_batch = Vec::new();
 
-        // 1. Give Hub hotbar items (Compass, Parkour Feather, etc.)
-        init_batch.push(encode_hub_inventory());
-        init_batch.push(encode_player_hotbar(0));
-
-        // 2. Send custom blocks if any
+        // 1. Give Hub hotbar items (Compass, Parkour Feather, etc.) & custom blocks
+        let mut ui_batch = vec![encode_hub_inventory(), encode_player_hotbar(0)];
         {
             let cblocks = self.custom_blocks.read().await;
             for (&(x, y, z), &block_id) in cblocks.iter() {
-                init_batch.push(encode_update_block(x, y, z, block_id));
+                ui_batch.push(encode_update_block(x, y, z, block_id));
             }
         }
+        ui_batch.push(encode_set_title(
+            TITLE_TYPE_TITLE,
+            "§b§lZELRIA",
+            10,
+            50,
+            15,
+        ));
+        ui_batch.push(encode_set_title(
+            TITLE_TYPE_SUBTITLE,
+            "§eコンパスを使うかポータルに入ってゲーム開始！",
+            10,
+            50,
+            15,
+        ));
+        let _ = player.tx.send(ui_batch);
 
-        // 3. Spawn Hub Guide NPCs (runtime_ids 9000..=9003)
+        // 2. Spawn Hub Guide NPCs (runtime_ids 9000..=9003) in individual batches so skins don't overflow a single frame
         let npcs = [
             (
                 NPC_GAME_MASTER_ID,
@@ -158,28 +169,13 @@ impl WorldManager {
 
         for (npc_id, npc_uuid, npc_title, nx, ny, nz, nyaw, color) in npcs {
             let npc_skin = PlayerSkin::default_colored(color);
-            init_batch.push(encode_player_list_add(
-                npc_uuid,
-                npc_id as i64,
-                npc_title,
-                "",
-                &npc_skin,
-            ));
-            init_batch.push(encode_add_player(
-                npc_uuid,
-                npc_title,
-                npc_id,
-                nx,
-                ny,
-                nz,
-                0.0,
-                nyaw,
-                nyaw,
-                ITEM_COMPASS,
-            ));
+            let _ = player.tx.send(vec![
+                encode_player_list_add(npc_uuid, npc_id as i64, npc_title, "", &npc_skin),
+                encode_add_player(npc_uuid, npc_title, npc_id, nx, ny, nz, 0.0, nyaw, nyaw, 0),
+            ]);
         }
 
-        // 4. Synchronize with existing online players
+        // 3. Synchronize with existing online players
         let mut players_guard = self.players.write().await;
 
         // Packets describing the new player for existing players
@@ -200,7 +196,7 @@ impl WorldManager {
             player.pitch,
             player.yaw,
             player.head_yaw,
-            ITEM_COMPASS,
+            0,
         );
         let join_msg = encode_system_message(&format!(
             "§b§lZELRIA§r §8>> §e{} §aさんがサーバーに参加しました！ (§b{}人§aオンライン)",
@@ -208,30 +204,29 @@ impl WorldManager {
             players_guard.len() + 1
         ));
 
-        // Also send the new player's own PlayerList entry so their skin/tab entry is registered
-        init_batch.push(new_plist.clone());
-
         for existing in players_guard.values() {
             // Send existing player to new player
-            init_batch.push(encode_player_list_add(
-                existing.uuid,
-                existing.runtime_id as i64,
-                &existing.name,
-                &existing.xuid,
-                &existing.skin,
-            ));
-            init_batch.push(encode_add_player(
-                existing.uuid,
-                &existing.name,
-                existing.runtime_id,
-                existing.x,
-                existing.y,
-                existing.z,
-                existing.pitch,
-                existing.yaw,
-                existing.head_yaw,
-                ITEM_COMPASS,
-            ));
+            let _ = player.tx.send(vec![
+                encode_player_list_add(
+                    existing.uuid,
+                    existing.runtime_id as i64,
+                    &existing.name,
+                    &existing.xuid,
+                    &existing.skin,
+                ),
+                encode_add_player(
+                    existing.uuid,
+                    &existing.name,
+                    existing.runtime_id,
+                    existing.x,
+                    existing.y,
+                    existing.z,
+                    existing.pitch,
+                    existing.yaw,
+                    existing.head_yaw,
+                    0,
+                ),
+            ]);
 
             // Send new player to existing player
             let _ = existing.tx.send(vec![
@@ -241,22 +236,6 @@ impl WorldManager {
             ]);
         }
 
-        init_batch.push(encode_set_title(
-            TITLE_TYPE_TITLE,
-            "§b§lZELRIA",
-            10,
-            50,
-            15,
-        ));
-        init_batch.push(encode_set_title(
-            TITLE_TYPE_SUBTITLE,
-            "§eコンパスを使うかポータルに入ってゲーム開始！",
-            10,
-            50,
-            15,
-        ));
-
-        let _ = player.tx.send(init_batch);
         players_guard.insert(rid, player);
     }
 

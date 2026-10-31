@@ -574,15 +574,15 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
 
                     if !spawned {
                         spawned = true;
-                        let mut chunk_packets = Vec::new();
                         for cx in -radius..=radius {
+                            let mut row_packets = Vec::with_capacity((radius * 2 + 1) as usize);
                             for cz in -radius..=radius {
-                                chunk_packets.push(encode_lobby_chunk(cx, cz));
+                                row_packets.push(encode_lobby_chunk(cx, cz));
                             }
-                        }
-                        if let Err(e) = send_packets(&session, &chunk_packets, compressed).await {
-                            warn!("[Bedrock] Failed to send lobby chunks: {}", e);
-                            break;
+                            if let Err(e) = send_packets(&session, &row_packets, compressed).await {
+                                warn!("[Bedrock] Failed to send lobby chunks: {}", e);
+                                break;
+                            }
                         }
 
                         let spawn_status = encode_play_status(PLAY_STATUS_PLAYER_SPAWN);
@@ -629,6 +629,22 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                         "[Zelria] Player '{}' finished client initialization!",
                         player_name
                     );
+                }
+                ID_PACKET_VIOLATION_WARNING => {
+                    if let Some((v_type, sev, pkt_id, ctx)) =
+                        parse_packet_violation_warning(&payload)
+                    {
+                        warn!(
+                            "[Bedrock Violation] Player '{}' reported packet violation: packet_id={}, type={}, severity={}, context='{}'",
+                            player_name, pkt_id, v_type, sev, ctx
+                        );
+                    } else {
+                        warn!(
+                            "[Bedrock Violation] Player '{}' sent raw violation ({} bytes)",
+                            player_name,
+                            payload.len()
+                        );
+                    }
                 }
                 ID_TEXT => {
                     if let Some(chat_msg) = parse_text(&payload) {
