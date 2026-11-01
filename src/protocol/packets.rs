@@ -58,6 +58,7 @@ pub const ID_SET_SCORE: u16 = 108;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALIZED: u16 = 113;
 pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
 pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
+pub const ID_LEVEL_SOUND_EVENT: u16 = 123;
 pub const ID_NETWORK_SETTINGS: u16 = 143;
 pub const ID_PLAYER_AUTH_INPUT: u16 = 144;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
@@ -65,6 +66,8 @@ pub const ID_PACKET_VIOLATION_WARNING: u16 = 156;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_REQUEST_NETWORK_SETTINGS: u16 = 193;
+pub const ID_CAMERA_INSTRUCTION: u16 = 300;
+pub const ID_CLIENTBOUND_CLOSE_FORM: u16 = 310;
 pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
 pub const ID_VOXEL_SHAPES: u16 = 337;
 
@@ -1258,6 +1261,7 @@ pub fn encode_play_sound(
     );
     buf.extend_from_slice(&volume.to_le_bytes());
     buf.extend_from_slice(&pitch.to_le_bytes());
+    buf.push(0); // server_sound_handle: Option<u64> = None
     (ID_PLAY_SOUND, buf)
 }
 
@@ -1268,6 +1272,60 @@ pub fn encode_stop_sound(sound_name: &str, stop_all: bool) -> (u16, Vec<u8>) {
     buf.push(u8::from(stop_all));
     buf.push(0); // stop_legacy_music = false
     (ID_STOP_SOUND, buf)
+}
+
+/// Encodes `CLevelSoundEvent` (`123`) to play sound effects without entity attachments.
+pub fn encode_level_sound_event(sound: &str, x: f32, y: f32, z: f32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32 + sound.len());
+    write_string(&mut buf, sound);
+    write_vec3(&mut buf, x, y, z);
+    write_var_int(&mut buf, -1); // extra_data = -1
+    write_string(&mut buf, ":"); // entity_type = ":"
+    buf.push(0); // is_baby_mob = false
+    buf.push(0); // disable_relative_volume = false
+    buf.extend_from_slice(&0i64.to_le_bytes()); // actor_unique_id = 0
+    buf.push(0); // fire_position: Option<Vector3> = None
+    (ID_LEVEL_SOUND_EVENT, buf)
+}
+
+/// Encodes `CCameraInstruction` (`300`) to fade the screen with specific durations and RGB color.
+pub fn encode_camera_fade(fade_in: f32, hold: f32, fade_out: f32, r: f32, g: f32, b: f32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(48);
+    // set: Option = None
+    buf.push(0);
+    // clear: Option = None
+    buf.push(0);
+    // fade: Option = Some
+    buf.push(1);
+    // CameraFadeInstruction:
+    // time: Option<CameraFadeInstructionTime> = Some
+    buf.push(1);
+    buf.extend_from_slice(&fade_in.to_le_bytes());
+    buf.extend_from_slice(&hold.to_le_bytes());
+    buf.extend_from_slice(&fade_out.to_le_bytes());
+    // color: Option<CameraFadeInstructionColor> = Some
+    buf.push(1);
+    buf.extend_from_slice(&r.to_le_bytes());
+    buf.extend_from_slice(&g.to_le_bytes());
+    buf.extend_from_slice(&b.to_le_bytes());
+    // target: Option = None
+    buf.push(0);
+    // remove_target: Option = None
+    buf.push(0);
+    // field_of_view: Option = None
+    buf.push(0);
+    // spline: Option = None
+    buf.push(0);
+    // attach_to_entity: Option = None
+    buf.push(0);
+    // detach_from_entity: Option = None
+    buf.push(0);
+    (ID_CAMERA_INSTRUCTION, buf)
+}
+
+/// Encodes `CClientboundCloseForm` (`310`) to ensure all forms are cleanly dismissed.
+pub fn encode_clientbound_close_form() -> (u16, Vec<u8>) {
+    (ID_CLIENTBOUND_CLOSE_FORM, Vec::new())
 }
 
 /// Encodes `CSetDisplayObjective` (`107`) to show the minigame scoreboard on the sidebar.

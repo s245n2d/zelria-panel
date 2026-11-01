@@ -359,10 +359,12 @@ impl WorldManager {
                 player_name, runtime_id, old_world, new_mode
             );
 
-            // 1. Trigger End Portal dimension transition effect (Dimension 2: The End / Starfield loading screen)
-            let change_dim_pkt = encode_change_dimension(2, (x, y + 1.62, z), true);
-            let portal_sound = encode_play_sound("portal.travel", x, y, z, 1.0, 1.0);
-            let _ = tx.send(vec![change_dim_pkt, portal_sound]);
+            // 1. Trigger cinematic portal transition:
+            // Camera Fade to dark End Portal atmosphere (fade in: 0.3s, hold: 0.5s, fade out: 0.5s, black)
+            // + Portal travel sound effect
+            let fade_pkt = encode_camera_fade(0.3, 0.5, 0.5, 0.0, 0.0, 0.0);
+            let portal_sound = encode_level_sound_event("portal.travel", x, y, z);
+            let _ = tx.send(vec![fade_pkt, portal_sound]);
 
             // 2. Stream target world chunks (radius = 3)
             let mut world_chunks = Vec::new();
@@ -373,8 +375,7 @@ impl WorldManager {
             }
             let _ = tx.send(world_chunks);
 
-            // 3. Acknowledge dimension change completion and place player at spawn
-            let ack_pkt = encode_dimension_change_ack(runtime_id);
+            // 3. Teleport player to destination, set spawn status & titles
             let tp_self = encode_move_player(
                 runtime_id,
                 x,
@@ -390,17 +391,7 @@ impl WorldManager {
             let t_pkt = encode_set_title(TITLE_TYPE_TITLE, title, 5, 35, 10);
             let sub_pkt = encode_set_title(TITLE_TYPE_SUBTITLE, subtitle, 5, 35, 10);
 
-            // Sidebar scoreboard for minigame
-            let sb_objective = encode_set_display_objective("zelria_sb", "§e§lZELRIA NETWORK", "sidebar");
-            let sb_lines = encode_set_scoreboard_lines("zelria_sb", &[
-                ("§7----------------", 5),
-                (&format!("§fWorld: §b{}", new_mode.name()), 4),
-                (&format!("§fPlayer: §a{}", player_name), 3),
-                ("§fServer: §6minegames.local", 2),
-                ("§7---------------- ", 1),
-            ]);
-
-            let _ = tx.send(vec![ack_pkt, tp_self.clone(), spawn_status, t_pkt, sub_pkt, sb_objective, sb_lines]);
+            let _ = tx.send(vec![tp_self.clone(), spawn_status, t_pkt, sub_pkt]);
 
             // Notify other players in the new world
             let players_guard = self.players.read().await;
