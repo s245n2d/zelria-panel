@@ -42,12 +42,19 @@ pub const ID_INVENTORY_CONTENT: u16 = 49;
 pub const ID_INVENTORY_SLOT: u16 = 50;
 pub const ID_CRAFTING_DATA: u16 = 52;
 pub const ID_LEVEL_CHUNK: u16 = 58;
+pub const ID_CHANGE_DIMENSION: u16 = 61;
 pub const ID_PLAYER_LIST: u16 = 63;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
 pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
+pub const ID_SHOW_CREDITS: u16 = 75;
+pub const ID_PLAY_SOUND: u16 = 86;
+pub const ID_STOP_SOUND: u16 = 87;
 pub const ID_SET_TITLE: u16 = 88;
 pub const ID_MODAL_FORM_REQUEST: u16 = 100;
 pub const ID_MODAL_FORM_RESPONSE: u16 = 101;
+pub const ID_REMOVE_OBJECTIVE: u16 = 106;
+pub const ID_SET_DISPLAY_OBJECTIVE: u16 = 107;
+pub const ID_SET_SCORE: u16 = 108;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALIZED: u16 = 113;
 pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
 pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
@@ -1199,4 +1206,106 @@ pub fn encode_player_hotbar(slot: u32) -> (u16, Vec<u8>) {
     buf.push(0); // container_id = 0 (WINDOW_ID_INVENTORY)
     buf.push(1); // should_select_slot = true
     (ID_PLAYER_HOTBAR, buf)
+}
+
+/// Encodes `CChangeDimension` (`61`) to trigger the dimension transition loading screen (End Portal effect).
+pub fn encode_change_dimension(dimension_id: i32, pos: (f32, f32, f32), respawn: bool) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    write_var_int(&mut buf, dimension_id);
+    write_vec3(&mut buf, pos.0, pos.1, pos.2);
+    buf.push(u8::from(respawn));
+    // LoadingScreenID: protocol.Optional[uint32] -> false (None)
+    buf.push(0);
+    (ID_CHANGE_DIMENSION, buf)
+}
+
+/// Encodes `CPlayerAction` (`36`) with `DIMENSION_CHANGE_ACK` (action = 14) to finalize client dimension switch.
+pub fn encode_dimension_change_ack(runtime_id: u64) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    write_var_ulong(&mut buf, runtime_id);
+    write_var_int(&mut buf, 14); // DIMENSION_CHANGE_ACK = 14
+    write_block_pos(&mut buf, 0, 0, 0);
+    write_block_pos(&mut buf, 0, 0, 0);
+    write_var_int(&mut buf, 0); // face = 0
+    (ID_PLAYER_ACTION, buf)
+}
+
+/// Encodes `CShowCredits` (`75`) for End Portal sequence.
+/// `status_type`: 0 = Start, 1 = Stop
+pub fn encode_show_credits(runtime_id: u64, status_type: i32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16);
+    write_var_ulong(&mut buf, runtime_id);
+    write_var_int(&mut buf, status_type);
+    (ID_SHOW_CREDITS, buf)
+}
+
+/// Encodes `CPlaySound` (`86`) to play portal travel sound or effect sounds.
+pub fn encode_play_sound(
+    sound_name: &str,
+    x: f32,
+    y: f32,
+    z: f32,
+    volume: f32,
+    pitch: f32,
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32 + sound_name.len());
+    write_string(&mut buf, sound_name);
+    write_block_pos(
+        &mut buf,
+        (x * 8.0) as i32,
+        (y * 8.0) as i32,
+        (z * 8.0) as i32,
+    );
+    buf.extend_from_slice(&volume.to_le_bytes());
+    buf.extend_from_slice(&pitch.to_le_bytes());
+    (ID_PLAY_SOUND, buf)
+}
+
+/// Encodes `CStopSound` (`87`) to stop all playing sounds or specific sound.
+pub fn encode_stop_sound(sound_name: &str, stop_all: bool) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16 + sound_name.len());
+    write_string(&mut buf, sound_name);
+    buf.push(u8::from(stop_all));
+    buf.push(0); // stop_legacy_music = false
+    (ID_STOP_SOUND, buf)
+}
+
+/// Encodes `CSetDisplayObjective` (`107`) to show the minigame scoreboard on the sidebar.
+pub fn encode_set_display_objective(
+    objective_name: &str,
+    display_name: &str,
+    display_slot: &str,
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(64 + objective_name.len() + display_name.len());
+    write_string(&mut buf, display_slot); // e.g. "sidebar"
+    write_string(&mut buf, objective_name);
+    write_string(&mut buf, display_name);
+    write_string(&mut buf, "dummy"); // criteria
+    write_var_int(&mut buf, 0); // sort_order: 0 = ascending
+    (ID_SET_DISPLAY_OBJECTIVE, buf)
+}
+
+/// Encodes `CRemoveObjective` (`106`) to clear the sidebar scoreboard.
+pub fn encode_remove_objective(objective_name: &str) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16 + objective_name.len());
+    write_string(&mut buf, objective_name);
+    (ID_REMOVE_OBJECTIVE, buf)
+}
+
+/// Encodes `CSetScore` (`108`) with fake player lines to render a rich minigame sidebar HUD.
+pub fn encode_set_scoreboard_lines(
+    objective_name: &str,
+    lines: &[(&str, i32)], // (line_text, score)
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(128 + lines.len() * 32);
+    buf.push(0); // type: TYPE_CHANGE = 0
+    write_var_uint(&mut buf, lines.len() as u32);
+    for (i, &(text, score)) in lines.iter().enumerate() {
+        write_var_long(&mut buf, (i as i64) + 1); // scoreboard_id
+        write_string(&mut buf, objective_name);
+        buf.extend_from_slice(&score.to_le_bytes());
+        buf.push(3); // ScoreboardIdentityFakePlayer = 3
+        write_string(&mut buf, text);
+    }
+    (ID_SET_SCORE, buf)
 }

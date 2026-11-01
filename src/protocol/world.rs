@@ -6,6 +6,58 @@ use std::path::Path;
 use crate::protocol::{write_var_int, write_var_uint};
 
 // Exact Bedrock 1.26.60 Block Network IDs (FNV-1a 32-bit state hashes)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GameWorld {
+    Hub,
+    TntRun,
+    Spleef,
+    Sumo,
+}
+
+impl GameWorld {
+    pub fn name(&self) -> &'static str {
+        match self {
+            GameWorld::Hub => "Zelria Grand Hub",
+            GameWorld::TntRun => "TNT Run Dimension",
+            GameWorld::Spleef => "Spleef Ice Dome",
+            GameWorld::Sumo => "Sumo Grand Coliseum",
+        }
+    }
+
+    /// Client Bedrock dimension identifier for the world
+    pub fn bedrock_dimension_id(&self) -> i32 {
+        match self {
+            GameWorld::Hub => 0,    // Overworld
+            GameWorld::TntRun => 0, // Overworld (Sky World)
+            GameWorld::Spleef => 0, // Overworld
+            GameWorld::Sumo => 0,   // Overworld
+        }
+    }
+
+    /// Default spawn position for the world's dedicated waiting lobby
+    pub fn lobby_spawn(&self) -> (f32, f32, f32, f32) {
+        match self {
+            GameWorld::Hub => (0.5, 65.0, 0.5, 180.0),
+            // TNT Run waiting lobby at Y=125, looking down at the arenas below
+            GameWorld::TntRun => (0.5, 125.0, 0.5, 0.0),
+            // Spleef waiting lounge at Y=120, looking at the ice dome
+            GameWorld::Spleef => (0.5, 120.0, 0.5, 0.0),
+            // Sumo grand bleachers lobby at Y=115
+            GameWorld::Sumo => (0.5, 115.0, 0.5, 0.0),
+        }
+    }
+
+    /// Arena combat spawn position
+    pub fn arena_spawn(&self) -> (f32, f32, f32, f32) {
+        match self {
+            GameWorld::Hub => (0.5, 65.0, 0.5, 180.0),
+            GameWorld::TntRun => (0.5, 100.0, 0.5, 0.0),
+            GameWorld::Spleef => (0.5, 100.0, 0.5, 0.0),
+            GameWorld::Sumo => (0.5, 100.0, 0.5, 0.0),
+        }
+    }
+}
+
 pub const BLOCK_AIR: u32 = 3_690_217_760;              // minecraft:air
 pub const BLOCK_STONE: u32 = 2_150_698_529;            // minecraft:stone
 pub const BLOCK_GRASS: u32 = 3_727_763_636;            // minecraft:grass_block
@@ -590,10 +642,285 @@ fn build_grand_hub_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Option
     Some(blocks)
 }
 
-/// Generates a Zelria Grand Hub & Sky Arena chunk (`CLevelChunk`, Packet ID 58) at `(chunk_x, chunk_z)`.
-pub fn encode_lobby_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
+/// Populates the dedicated TNT Run World:
+/// - Dedicated Floating Lobby Platform at Y=125 (Glass floor, quartz walls, portal back to Hub, game launch button)
+/// - Top Floor TNT Run Arena at Y=100 (Radius 14)
+/// - Mid Floor TNT Run Arena at Y=85 (Radius 16)
+/// - Bottom Floor TNT Run Arena at Y=70 (Radius 18)
+fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Option<[u32; 4096]> {
+    if !(-3..=3).contains(&chunk_x) || !(-3..=3).contains(&chunk_z) {
+        return None;
+    }
+
+    let y_base = (y_section as i32) * 16;
+    let mut blocks = [BLOCK_AIR; 4096];
+    let mut modified = false;
+
+    // Section 7: Y = 112..127 -> Dedicated Waiting Lobby at Y=124..127
+    if y_section == 7 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+
+                // Lobby Floor at Y=124: 17x17 circular platform with viewing glass center
+                if dist_sq <= 81 {
+                    let b = if dist_sq <= 16 {
+                        BLOCK_GLASS // Look down at the arena below!
+                    } else if dist_sq >= 64 {
+                        BLOCK_RED_CONCRETE
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_QUARTZ
+                    } else {
+                        BLOCK_GOLD
+                    };
+                    blocks[subchunk_idx(lx, 124 - y_base, lz)] = b;
+                    modified = true;
+
+                    // Protective glass railing at Y=125
+                    if (72..=81).contains(&dist_sq) {
+                        blocks[subchunk_idx(lx, 125 - y_base, lz)] = BLOCK_GLASS;
+                        if dist_sq == 81 && (wx == 0 || wz == 0) {
+                            blocks[subchunk_idx(lx, 126 - y_base, lz)] = BLOCK_SEA_LANTERN;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Section 6: Y = 96..111 -> Layer 1 (Top Arena) at Y=100 (Radius 14)
+    if y_section == 6 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 196 {
+                    let b = if dist_sq >= 169 {
+                        BLOCK_RED_CONCRETE
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_GOLD
+                    } else {
+                        BLOCK_YELLOW_CONCRETE
+                    };
+                    blocks[subchunk_idx(lx, 100 - y_base, lz)] = b;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    // Section 5: Y = 80..95 -> Layer 2 (Mid Arena) at Y=85 (Radius 16)
+    if y_section == 5 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 256 {
+                    let b = if dist_sq >= 225 {
+                        BLOCK_ORANGE_CONCRETE
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_RED_CONCRETE
+                    } else {
+                        BLOCK_QUARTZ
+                    };
+                    blocks[subchunk_idx(lx, 85 - y_base, lz)] = b;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    // Section 4: Y = 64..79 -> Layer 3 (Bottom Arena) at Y=70 (Radius 18)
+    if y_section == 4 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 324 {
+                    let b = if dist_sq >= 289 {
+                        BLOCK_OBSIDIAN
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_PURPLE_CONCRETE
+                    } else {
+                        BLOCK_AMETHYST
+                    };
+                    blocks[subchunk_idx(lx, 70 - y_base, lz)] = b;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    if modified { Some(blocks) } else { None }
+}
+
+/// Populates the dedicated Spleef World:
+/// - Dedicated Arctic Waiting Lounge at Y=120 (Packed ice, blue ice, quartz balcony, glass dome)
+/// - Main Snow Spleef Arena at Y=100 (Radius 14)
+/// - Lava Pit at Y=75 below the arena
+fn build_spleef_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Option<[u32; 4096]> {
+    if !(-3..=3).contains(&chunk_x) || !(-3..=3).contains(&chunk_z) {
+        return None;
+    }
+
+    let y_base = (y_section as i32) * 16;
+    let mut blocks = [BLOCK_AIR; 4096];
+    let mut modified = false;
+
+    // Section 7: Y = 112..127 -> Dedicated Arctic Waiting Lounge at Y=119..123
+    if y_section == 7 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+
+                if dist_sq <= 81 {
+                    let b = if dist_sq <= 16 {
+                        BLOCK_BLUE_ICE
+                    } else if dist_sq >= 64 {
+                        BLOCK_PACKED_ICE
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_QUARTZ
+                    } else {
+                        BLOCK_CYAN_CONCRETE
+                    };
+                    blocks[subchunk_idx(lx, 119 - y_base, lz)] = b;
+                    modified = true;
+
+                    // Quartz & Ice Balcony
+                    if (72..=81).contains(&dist_sq) {
+                        blocks[subchunk_idx(lx, 120 - y_base, lz)] = BLOCK_QUARTZ_BRICKS;
+                        if dist_sq == 81 && (wx.abs() == 9 || wz.abs() == 9) {
+                            blocks[subchunk_idx(lx, 121 - y_base, lz)] = BLOCK_SEA_LANTERN;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Section 6: Y = 96..111 -> Snow Arena at Y=100 (Radius 14)
+    if y_section == 6 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 196 {
+                    let b = if dist_sq >= 169 {
+                        BLOCK_DIAMOND
+                    } else if wx.abs() <= 1 && wz.abs() <= 1 {
+                        BLOCK_SEA_LANTERN
+                    } else {
+                        BLOCK_SNOW
+                    };
+                    blocks[subchunk_idx(lx, 100 - y_base, lz)] = b;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    // Section 4: Y = 64..79 -> Glowstone / Lava bottom at Y=75
+    if y_section == 4 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 225 {
+                    blocks[subchunk_idx(lx, 75 - y_base, lz)] = BLOCK_GLOWSTONE;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    if modified { Some(blocks) } else { None }
+}
+
+/// Populates the dedicated Sumo World:
+/// - Dedicated Coliseum Spectator Bleachers at Y=115
+/// - Floating Central Combat Ring at Y=100 (Gold, Sea Lantern, Red Concrete border)
+fn build_sumo_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Option<[u32; 4096]> {
+    if !(-3..=3).contains(&chunk_x) || !(-3..=3).contains(&chunk_z) {
+        return None;
+    }
+
+    let y_base = (y_section as i32) * 16;
+    let mut blocks = [BLOCK_AIR; 4096];
+    let mut modified = false;
+
+    // Section 7: Y = 112..127 -> Dedicated Grand Bleachers Lobby at Y=114..118
+    if y_section == 7 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+
+                if dist_sq <= 81 {
+                    let b = if dist_sq <= 16 {
+                        BLOCK_GOLD
+                    } else if dist_sq >= 64 {
+                        BLOCK_ORANGE_CONCRETE
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_QUARTZ
+                    } else {
+                        BLOCK_RED_CONCRETE
+                    };
+                    blocks[subchunk_idx(lx, 114 - y_base, lz)] = b;
+                    modified = true;
+
+                    // Bleacher seating
+                    if (72..=81).contains(&dist_sq) {
+                        blocks[subchunk_idx(lx, 115 - y_base, lz)] = BLOCK_GOLD;
+                        if dist_sq == 81 && (wx == 0 || wz == 0) {
+                            blocks[subchunk_idx(lx, 116 - y_base, lz)] = BLOCK_SEA_LANTERN;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Section 6: Y = 96..111 -> Sumo Combat Ring at Y=100 (Radius 8)
+    if y_section == 6 {
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let wx = chunk_x * 16 + lx;
+                let wz = chunk_z * 16 + lz;
+                let dist_sq = wx * wx + wz * wz;
+                if dist_sq <= 64 {
+                    let b = if dist_sq >= 49 {
+                        BLOCK_RED_CONCRETE // Danger zone ring!
+                    } else if dist_sq <= 4 {
+                        BLOCK_SEA_LANTERN // Center ring
+                    } else if (wx + wz).rem_euclid(2) == 0 {
+                        BLOCK_GOLD
+                    } else {
+                        BLOCK_YELLOW_CONCRETE
+                    };
+                    blocks[subchunk_idx(lx, 100 - y_base, lz)] = b;
+                    modified = true;
+                }
+            }
+        }
+    }
+
+    if modified { Some(blocks) } else { None }
+}
+
+/// Generates a world chunk for any specified `GameWorld` (`CLevelChunk`, Packet ID 58).
+pub fn encode_world_chunk(world: GameWorld, chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     let mut writer = Vec::new();
-    let dimension = 0i32; // Overworld
+    let dimension = world.bedrock_dimension_id();
     let sub_chunk_count = 24u32; // -4..20
 
     write_var_int(&mut writer, chunk_x);
@@ -610,10 +937,21 @@ pub fn encode_lobby_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
         let y_section = (i as i8) - 4;
         chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_section as u8]);
 
-        if y_section == 3 {
-            // Y = 48..63: solid stone foundation below the lobby
-            write_single_block_storage(&mut chunk_data, BLOCK_STONE);
-        } else if let Some(blocks) = build_grand_hub_subchunk(chunk_x, chunk_z, y_section) {
+        let subchunk_opt = match world {
+            GameWorld::Hub => {
+                if y_section == 3 {
+                    // Y = 48..63: solid stone foundation below the Hub lobby
+                    write_single_block_storage(&mut chunk_data, BLOCK_STONE);
+                    continue;
+                }
+                build_grand_hub_subchunk(chunk_x, chunk_z, y_section)
+            }
+            GameWorld::TntRun => build_tntrun_world_subchunk(chunk_x, chunk_z, y_section),
+            GameWorld::Spleef => build_spleef_world_subchunk(chunk_x, chunk_z, y_section),
+            GameWorld::Sumo => build_sumo_world_subchunk(chunk_x, chunk_z, y_section),
+        };
+
+        if let Some(blocks) = subchunk_opt {
             write_subchunk_from_blocks(&mut chunk_data, &blocks);
         } else {
             write_single_block_storage(&mut chunk_data, BLOCK_AIR);
@@ -634,4 +972,9 @@ pub fn encode_lobby_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     writer.push(0); // client_biome_update: false
 
     (58, writer)
+}
+
+/// Generates a Zelria Grand Hub & Sky Arena chunk (`CLevelChunk`, Packet ID 58) at `(chunk_x, chunk_z)`.
+pub fn encode_lobby_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
+    encode_world_chunk(GameWorld::Hub, chunk_x, chunk_z)
 }

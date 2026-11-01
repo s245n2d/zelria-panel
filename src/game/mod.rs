@@ -8,13 +8,7 @@ use uuid::Uuid;
 use crate::protocol::packets::*;
 use crate::protocol::world::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActiveGameMode {
-    Hub,
-    TntRun,
-    Spleef,
-    Sumo,
-}
+pub type ActiveGameMode = GameWorld;
 
 #[derive(Debug, Clone)]
 pub struct ConnectedPlayer {
@@ -32,6 +26,8 @@ pub struct ConnectedPlayer {
     pub sneaking: bool,
     pub sprinting: bool,
     pub mode: ActiveGameMode,
+    pub current_world: GameWorld,
+    pub in_dimension_switch: bool,
     pub portal_cooldown_ticks: u32,
     pub parkour_checkpoint: u32,
     pub tx: mpsc::UnboundedSender<Vec<(u16, Vec<u8>)>>,
@@ -336,16 +332,85 @@ impl WorldManager {
         title: &str,
         subtitle: &str,
     ) {
-        let mut players_guard = self.players.write().await;
-        if let Some(p) = players_guard.get_mut(&runtime_id) {
-            p.x = x;
-            p.y = y + 1.62;
-            p.z = z;
-            p.yaw = yaw;
-            p.head_yaw = yaw;
-            p.mode = new_mode;
-            p.portal_cooldown_ticks = 40; // 4 seconds cooldown
+        let (old_world, player_tx, player_name) = {
+            let mut players_guard = self.players.write().await;
+            if let Some(p) = players_guard.get_mut(&runtime_id) {
+                let old = p.current_world;
+                p.x = x;
+                p.y = y + 1.62;
+                p.z = z;
+                p.yaw = yaw;
+                p.head_yaw = yaw;
+                p.mode = new_mode;
+                p.current_world = new_mode;
+                p.portal_cooldown_ticks = 40;
+                (old, Some(p.tx.clone()), p.name.clone())
+            } else {
+                return;
+            }
+        };
 
+        let Some(tx) = player_tx else { return };
+        let world_changing = old_world != new_mode;
+
+        if world_changing {
+            info!(
+                "[WorldManager] Player '{}' (id={}) switching world: {:?} -> {:?}",
+                player_name, runtime_id, old_world, new_mode
+            );
+
+            // 1. Trigger End Portal dimension transition effect (Dimension 2: The End / Starfield loading screen)
+            let change_dim_pkt = encode_change_dimension(2, (x, y + 1.62, z), true);
+            let portal_sound = encode_play_sound("portal.travel", x, y, z, 1.0, 1.0);
+            let _ = tx.send(vec![change_dim_pkt, portal_sound]);
+
+            // 2. Stream target world chunks (radius = 3)
+            let mut world_chunks = Vec::new();
+            for cx in -3..=3 {
+                for cz in -3..=3 {
+                    world_chunks.push(encode_world_chunk(new_mode, cx, cz));
+                }
+            }
+            let _ = tx.send(world_chunks);
+
+            // 3. Acknowledge dimension change completion and place player at spawn
+            let ack_pkt = encode_dimension_change_ack(runtime_id);
+            let tp_self = encode_move_player(
+                runtime_id,
+                x,
+                y + 1.62,
+                z,
+                0.0,
+                yaw,
+                yaw,
+                MOVE_MODE_TELEPORT,
+                true,
+            );
+            let spawn_status = encode_play_status(PLAY_STATUS_PLAYER_SPAWN);
+            let t_pkt = encode_set_title(TITLE_TYPE_TITLE, title, 5, 35, 10);
+            let sub_pkt = encode_set_title(TITLE_TYPE_SUBTITLE, subtitle, 5, 35, 10);
+
+            // Sidebar scoreboard for minigame
+            let sb_objective = encode_set_display_objective("zelria_sb", "§e§lZELRIA NETWORK", "sidebar");
+            let sb_lines = encode_set_scoreboard_lines("zelria_sb", &[
+                ("§7----------------", 5),
+                (&format!("§fWorld: §b{}", new_mode.name()), 4),
+                (&format!("§fPlayer: §a{}", player_name), 3),
+                ("§fServer: §6minegames.local", 2),
+                ("§7---------------- ", 1),
+            ]);
+
+            let _ = tx.send(vec![ack_pkt, tp_self.clone(), spawn_status, t_pkt, sub_pkt, sb_objective, sb_lines]);
+
+            // Notify other players in the new world
+            let players_guard = self.players.read().await;
+            for (other_id, other) in players_guard.iter() {
+                if *other_id != runtime_id && other.current_world == new_mode {
+                    let _ = other.tx.send(vec![tp_self.clone()]);
+                }
+            }
+        } else {
+            // Same world teleport
             let tp_self = encode_move_player(
                 runtime_id,
                 x,
@@ -359,11 +424,11 @@ impl WorldManager {
             );
             let t_pkt = encode_set_title(TITLE_TYPE_TITLE, title, 5, 35, 10);
             let sub_pkt = encode_set_title(TITLE_TYPE_SUBTITLE, subtitle, 5, 35, 10);
-            let _ = p.tx.send(vec![tp_self.clone(), t_pkt, sub_pkt]);
+            let _ = tx.send(vec![tp_self.clone(), t_pkt, sub_pkt]);
 
-            // Broadcast teleport to other players
+            let players_guard = self.players.read().await;
             for (other_id, other) in players_guard.iter() {
-                if *other_id != runtime_id {
+                if *other_id != runtime_id && other.current_world == new_mode {
                     let _ = other.tx.send(vec![tp_self.clone()]);
                 }
             }
@@ -371,24 +436,25 @@ impl WorldManager {
     }
 
     pub async fn start_minigame_for_player(&self, runtime_id: u64, mode: ActiveGameMode) {
+        let (lobby_x, lobby_y, lobby_z, lobby_yaw) = mode.lobby_spawn();
         match mode {
             ActiveGameMode::TntRun => {
                 self.reset_tnt_arena().await;
                 self.teleport_player(
                     runtime_id,
-                    0.5,
-                    102.0,
-                    0.5,
-                    0.0,
+                    lobby_x,
+                    lobby_y,
+                    lobby_z,
+                    lobby_yaw,
                     ActiveGameMode::TntRun,
-                    "§c§lTNT RUN 開始！",
-                    "§e走り続けろ！止まると床が消えるぞ！",
+                    "§c§lTNT RUN",
+                    "§e専用待機ロビー §7(足元からアリーナを見下ろせます)",
                 )
                 .await;
                 let player_name = self.get_player_name(runtime_id).await;
                 self.broadcast_packets(
                     vec![encode_system_message(&format!(
-                        "§c§l[TNT Run] §e{} §fが TNT Run アリーナに参戦しました！ (§b/tntrun §7で参加)",
+                        "§c§l[TNT Run] §e{} §fが TNT Run 専用ワールドに移動しました！ (§b/tntrun §7で参加)",
                         player_name
                     ))],
                     None,
@@ -399,19 +465,19 @@ impl WorldManager {
                 self.reset_spleef_arena().await;
                 self.teleport_player(
                     runtime_id,
-                    38.5,
-                    102.0,
-                    0.5,
-                    0.0,
+                    lobby_x,
+                    lobby_y,
+                    lobby_z,
+                    lobby_yaw,
                     ActiveGameMode::Spleef,
-                    "§b§lSPLEEF 開始！",
-                    "§f雪の床をパンチ(左クリック/タップ)して崩そう！",
+                    "§b§lSPLEEF",
+                    "§b専用アイスラウンジ §7(ダイヤモンド＆氷の展望テラス)",
                 )
                 .await;
                 let player_name = self.get_player_name(runtime_id).await;
                 self.broadcast_packets(
                     vec![encode_system_message(&format!(
-                        "§b§l[Spleef] §e{} §fが Spleef アリーナに参戦しました！ (§b/spleef §7で参加)",
+                        "§b§l[Spleef] §e{} §fが Spleef 専用ワールドに移動しました！ (§b/spleef §7で参加)",
                         player_name
                     ))],
                     None,
@@ -421,19 +487,19 @@ impl WorldManager {
             ActiveGameMode::Sumo => {
                 self.teleport_player(
                     runtime_id,
-                    -37.5,
-                    102.0,
-                    0.5,
-                    0.0,
+                    lobby_x,
+                    lobby_y,
+                    lobby_z,
+                    lobby_yaw,
                     ActiveGameMode::Sumo,
                     "§6§lSUMO KNOCKBACK",
-                    "§f相手を攻撃して土俵から突き落とせ！",
+                    "§6専用コロシアム観客スタンド §7(金と赤の闘技場)",
                 )
                 .await;
                 let player_name = self.get_player_name(runtime_id).await;
                 self.broadcast_packets(
                     vec![encode_system_message(&format!(
-                        "§6§l[Sumo] §e{} §fが Sumo 土俵に参戦しました！ (§b/sumo §7で参加)",
+                        "§6§l[Sumo] §e{} §fが Sumo 専用ワールドに移動しました！ (§b/sumo §7で参加)",
                         player_name
                     ))],
                     None,
@@ -443,10 +509,10 @@ impl WorldManager {
             ActiveGameMode::Hub => {
                 self.teleport_player(
                     runtime_id,
-                    0.5,
-                    66.0,
-                    0.5,
-                    180.0,
+                    lobby_x,
+                    lobby_y,
+                    lobby_z,
+                    lobby_yaw,
                     ActiveGameMode::Hub,
                     "§b§lZELRIA HUB",
                     "§7メインロビー",
@@ -473,11 +539,12 @@ impl WorldManager {
         self.decay_blocks.write().await.clear();
 
         let mut updates = Vec::new();
-        for x in -11i32..=11i32 {
-            for z in -11i32..=11i32 {
+        // Layer 1 (Y=100, Radius 14)
+        for x in -14i32..=14i32 {
+            for z in -14i32..=14i32 {
                 let d2 = x * x + z * z;
-                if d2 <= 121 {
-                    let block_id = if d2 >= 100 {
+                if d2 <= 196 {
+                    let block_id = if d2 >= 169 {
                         BLOCK_RED_CONCRETE
                     } else if (x + z).rem_euclid(2) == 0 {
                         BLOCK_GOLD
@@ -488,6 +555,39 @@ impl WorldManager {
                 }
             }
         }
+        // Layer 2 (Y=85, Radius 16)
+        for x in -16i32..=16i32 {
+            for z in -16i32..=16i32 {
+                let d2 = x * x + z * z;
+                if d2 <= 256 {
+                    let block_id = if d2 >= 225 {
+                        BLOCK_ORANGE_CONCRETE
+                    } else if (x + z).rem_euclid(2) == 0 {
+                        BLOCK_RED_CONCRETE
+                    } else {
+                        BLOCK_QUARTZ
+                    };
+                    updates.push(encode_update_block(x, 85, z, block_id));
+                }
+            }
+        }
+        // Layer 3 (Y=70, Radius 18)
+        for x in -18i32..=18i32 {
+            for z in -18i32..=18i32 {
+                let d2 = x * x + z * z;
+                if d2 <= 324 {
+                    let block_id = if d2 >= 289 {
+                        BLOCK_OBSIDIAN
+                    } else if (x + z).rem_euclid(2) == 0 {
+                        BLOCK_PURPLE_CONCRETE
+                    } else {
+                        BLOCK_AMETHYST
+                    };
+                    updates.push(encode_update_block(x, 70, z, block_id));
+                }
+            }
+        }
+
         self.broadcast_packets(updates, None).await;
     }
 
@@ -499,13 +599,14 @@ impl WorldManager {
         *dirty = false;
 
         let mut updates = Vec::new();
-        for x in 27..=49 {
-            for z in -11..=11 {
-                let dx = x - 38;
-                let d2 = dx * dx + z * z;
-                if d2 <= 121 {
-                    let block_id = if d2 >= 100 {
+        for x in -14i32..=14i32 {
+            for z in -14i32..=14i32 {
+                let d2 = x * x + z * z;
+                if d2 <= 196 {
+                    let block_id = if d2 >= 169 {
                         BLOCK_DIAMOND
+                    } else if x.abs() <= 1 && z.abs() <= 1 {
+                        BLOCK_SEA_LANTERN
                     } else {
                         BLOCK_SNOW
                     };
@@ -593,22 +694,25 @@ impl WorldManager {
                 }
             }
 
-            // Minigame active checks
+            // Minigame active checks in each dedicated world
             match p.mode {
                 ActiveGameMode::TntRun => {
-                    if (100.2..102.5).contains(&feet_y) {
+                    // Check if player jumped down from the waiting lobby into the arena
+                    if feet_y > 105.0 && feet_y < 124.0 {
+                        // Falling from lobby to arena
+                    } else if (99.0..102.5).contains(&feet_y) || (84.0..87.5).contains(&feet_y) || (69.0..72.5).contains(&feet_y) {
                         feet_pos_for_tnt = Some((p.x, feet_y, p.z));
-                    } else if feet_y < 90.0 {
+                    } else if feet_y < 50.0 {
                         eliminated_mode = Some((ActiveGameMode::TntRun, p.name.clone()));
                     }
                 }
                 ActiveGameMode::Spleef => {
-                    if feet_y < 90.0 {
+                    if feet_y < 85.0 {
                         eliminated_mode = Some((ActiveGameMode::Spleef, p.name.clone()));
                     }
                 }
                 ActiveGameMode::Sumo => {
-                    if feet_y < 90.0 {
+                    if feet_y < 85.0 {
                         eliminated_mode = Some((ActiveGameMode::Sumo, p.name.clone()));
                     }
                 }
@@ -620,12 +724,11 @@ impl WorldManager {
             self.broadcast_packets(vec![pkt], Some(runtime_id)).await;
         }
 
-        // Handle block breaking / punching in Spleef (or TNT Run)
+        // Handle block breaking / punching in Spleef
         if !input.punched_blocks.is_empty() && player_mode == ActiveGameMode::Spleef {
             let mut updates = Vec::new();
             for (bx, by, bz) in input.punched_blocks {
-                let dx = bx - 38;
-                if by == 100 && (dx * dx + bz * bz) < 100 {
+                if by == 100 && (bx * bx + bz * bz) <= 169 {
                     updates.push(encode_update_block(bx, by, bz, BLOCK_AIR));
                 }
             }
@@ -635,22 +738,29 @@ impl WorldManager {
             }
         }
 
-        // Schedule TNT Run block decay under player's feet
-        if let Some((fx, _fy, fz)) = feet_pos_for_tnt {
-            // Check 4 corners of player's bounding box (+/- 0.25) so standing on block edges also decays
+        // Schedule TNT Run block decay under player's feet across all 3 layers (Y=100, Y=85, Y=70)
+        if let Some((fx, fy, fz)) = feet_pos_for_tnt {
+            let (target_y, max_r2) = if (99.0..102.5).contains(&fy) {
+                (100, 196) // Layer 1
+            } else if (84.0..87.5).contains(&fy) {
+                (85, 256) // Layer 2
+            } else {
+                (70, 324) // Layer 3
+            };
+
             let offsets = [(0.0f32, 0.0f32), (0.22, 0.22), (-0.22, 0.22), (0.22, -0.22), (-0.22, -0.22)];
             let mut decay_guard = self.decay_blocks.write().await;
             let mut dirty_guard = self.tnt_arena_dirty.write().await;
             for (ox, oz) in offsets {
                 let bx = (fx + ox).floor() as i32;
                 let bz = (fz + oz).floor() as i32;
-                if (bx * bx + bz * bz) < 100 {
-                    let already = decay_guard.iter().any(|b| b.x == bx && b.y == 100 && b.z == bz);
+                if (bx * bx + bz * bz) < max_r2 {
+                    let already = decay_guard.iter().any(|b| b.x == bx && b.y == target_y && b.z == bz);
                     if !already {
                         *dirty_guard = true;
                         decay_guard.push(PendingDecayBlock {
                             x: bx,
-                            y: 100,
+                            y: target_y,
                             z: bz,
                             ticks_remaining: 2, // 200ms until warning redstone
                             stage: 0,

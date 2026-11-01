@@ -32,7 +32,7 @@ use crate::nethernet::session::{IncomingSession, NetherNetSession};
 use crate::protocol::{
     decode_batch, encode_batch,
     packets::*,
-    world::encode_lobby_chunk,
+    world::{GameWorld, encode_lobby_chunk},
 };
 use uuid::Uuid;
 
@@ -612,6 +612,8 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             sneaking: false,
                             sprinting: false,
                             mode: ActiveGameMode::Hub,
+                            current_world: GameWorld::Hub,
+                            in_dimension_switch: false,
                             portal_cooldown_ticks: 20,
                             parkour_checkpoint: 0,
                             tx: tx.clone(),
