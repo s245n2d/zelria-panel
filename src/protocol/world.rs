@@ -36,6 +36,12 @@ pub const BLOCK_COMPARATOR: u32 = 2_819_102_394;       // minecraft:unpowered_co
 pub const BLOCK_PISTON: u32 = 1_928_102_941;           // minecraft:piston
 pub const BLOCK_CRAFTING_TABLE: u32 = 3_019_201_938;   // minecraft:crafting_table
 pub const BLOCK_FURNACE: u32 = 2_192_810_294;          // minecraft:furnace
+pub const BLOCK_NETHERRACK: u32 = 3_128_910_241;       // minecraft:netherrack
+pub const BLOCK_LAVA: u32 = 1_938_201_492;             // minecraft:lava
+pub const BLOCK_END_STONE: u32 = 2_819_301_849;        // minecraft:end_stone
+pub const BLOCK_OBSIDIAN: u32 = 3_719_201_843;         // minecraft:obsidian
+pub const BLOCK_PORTAL: u32 = 1_492_810_394;           // minecraft:portal
+pub const BLOCK_END_PORTAL: u32 = 2_194_810_293;       // minecraft:end_portal
 
 const SUBCHUNK_VERSION: u8 = 9;
 
@@ -136,6 +142,23 @@ pub fn load_custom_map(path: &str) -> CustomMapData {
         let _ = fs::write(p, json_str);
     }
     default_map
+}
+
+pub fn load_saved_world_blocks(path: &str) -> HashMap<(i32, i32, i32), u32> {
+    let mut map = HashMap::new();
+    let p = Path::new(path);
+    if p.exists() {
+        if let Ok(content) = fs::read_to_string(p) {
+            if let Ok(data) = serde_json::from_str::<CustomMapData>(&content) {
+                for b in data.blocks {
+                    if let Some(id) = block_name_to_id(&b.block) {
+                        map.insert((b.x, b.y, b.z), id);
+                    }
+                }
+            }
+        }
+    }
+    map
 }
 
 pub fn save_custom_map(path: &str, blocks: &HashMap<(i32, i32, i32), u32>) -> usize {
@@ -388,6 +411,122 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     writer.extend_from_slice(&chunk_data);
     writer.push(0); // client_biome_update: false
 
+    (58, writer)
+}
+
+/// Generates a Nether dimension chunk (Dimension ID = 1) with Netherrack, Lava lakes, Glowstone ceiling, and Bedrock.
+pub fn encode_nether_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
+    let mut writer = Vec::new();
+    let dimension = 1i32; // Nether
+    let sub_chunk_count = 8u32; // Y = 0..128 (8 sections)
+
+    write_var_int(&mut writer, chunk_x);
+    write_var_int(&mut writer, chunk_z);
+    write_var_int(&mut writer, dimension);
+    write_var_uint(&mut writer, sub_chunk_count);
+    writer.push(0);
+    writer.push(0);
+    write_var_uint(&mut writer, 0);
+
+    let mut chunk_data = Vec::new();
+    for y_sec in 0..8 {
+        chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_sec as u8]);
+        if y_sec == 0 {
+            // Bedrock floor & Lava lake (Y = 0..31)
+            let mut blocks = [BLOCK_NETHERRACK; 4096];
+            for lx in 0..16 {
+                for lz in 0..16 {
+                    blocks[subchunk_idx(lx, 0, lz)] = BLOCK_BEDROCK;
+                    for ly in 1..=4 {
+                        blocks[subchunk_idx(lx, ly, lz)] = BLOCK_LAVA;
+                    }
+                }
+            }
+            write_subchunk_from_blocks(&mut chunk_data, &blocks);
+        } else if y_sec == 7 {
+            // Bedrock ceiling & Glowstone stalactites
+            let mut blocks = [BLOCK_NETHERRACK; 4096];
+            for lx in 0..16 {
+                for lz in 0..16 {
+                    blocks[subchunk_idx(lx, 15, lz)] = BLOCK_BEDROCK;
+                    if (lx + lz) % 5 == 0 {
+                        blocks[subchunk_idx(lx, 14, lz)] = BLOCK_GLOWSTONE;
+                        blocks[subchunk_idx(lx, 13, lz)] = BLOCK_GLOWSTONE;
+                    }
+                }
+            }
+            write_subchunk_from_blocks(&mut chunk_data, &blocks);
+        } else if y_sec == 2 || y_sec == 3 || y_sec == 4 {
+            // Open cavern air in middle Nether
+            write_single_block_storage(&mut chunk_data, BLOCK_AIR);
+        } else {
+            // Solid Netherrack
+            write_single_block_storage(&mut chunk_data, BLOCK_NETHERRACK);
+        }
+    }
+
+    // Biomes (Nether Wastes = 8)
+    for _ in 0..8 {
+        chunk_data.push(1);
+        write_var_int(&mut chunk_data, 8);
+    }
+    chunk_data.push(0);
+
+    write_var_uint(&mut writer, chunk_data.len() as u32);
+    writer.extend_from_slice(&chunk_data);
+    writer.push(0);
+    (58, writer)
+}
+
+/// Generates The End dimension chunk (Dimension ID = 2) with End Stone main island and void.
+pub fn encode_the_end_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
+    let mut writer = Vec::new();
+    let dimension = 2i32; // The End
+    let sub_chunk_count = 16u32; // Y = 0..256
+
+    write_var_int(&mut writer, chunk_x);
+    write_var_int(&mut writer, chunk_z);
+    write_var_int(&mut writer, dimension);
+    write_var_uint(&mut writer, sub_chunk_count);
+    writer.push(0);
+    writer.push(0);
+    write_var_uint(&mut writer, 0);
+
+    let mut chunk_data = Vec::new();
+    let dist_from_center_sq = chunk_x * chunk_x + chunk_z * chunk_z;
+    let is_center_island = dist_from_center_sq <= 16; // Central End Island (radius ~64 blocks)
+
+    for y_sec in 0..16 {
+        chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_sec as u8]);
+        if is_center_island && (y_sec == 3 || y_sec == 4) {
+            // End Stone floating island (Y = 48..79)
+            let mut blocks = [BLOCK_END_STONE; 4096];
+            // Center exit portal and obsidian pillar on main island
+            if chunk_x == 0 && chunk_z == 0 && y_sec == 4 {
+                for lx in 6..=10 {
+                    for lz in 6..=10 {
+                        blocks[subchunk_idx(lx, 0, lz)] = BLOCK_BEDROCK;
+                        blocks[subchunk_idx(lx, 1, lz)] = BLOCK_END_PORTAL;
+                    }
+                }
+            }
+            write_subchunk_from_blocks(&mut chunk_data, &blocks);
+        } else {
+            // End Void
+            write_single_block_storage(&mut chunk_data, BLOCK_AIR);
+        }
+    }
+
+    // Biomes (The End = 9)
+    for _ in 0..16 {
+        chunk_data.push(1);
+        write_var_int(&mut chunk_data, 9);
+    }
+    chunk_data.push(0);
+
+    write_var_uint(&mut writer, chunk_data.len() as u32);
+    writer.extend_from_slice(&chunk_data);
+    writer.push(0);
     (58, writer)
 }
 

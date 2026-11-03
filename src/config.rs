@@ -24,6 +24,12 @@ pub struct FeatureConfig {
     pub enable_block_physics: bool,
     #[serde(default = "default_true")]
     pub enable_paper_plugins: bool,
+    #[serde(default = "default_true")]
+    pub enable_natural_mob_spawning: bool,
+    #[serde(default = "default_true")]
+    pub enable_world_persistence: bool,
+    #[serde(default = "default_true")]
+    pub enable_dimensions: bool,
 }
 
 fn default_true() -> bool {
@@ -38,6 +44,9 @@ impl Default for FeatureConfig {
             enable_mob_ai: true,
             enable_block_physics: true,
             enable_paper_plugins: true,
+            enable_natural_mob_spawning: true,
+            enable_world_persistence: true,
+            enable_dimensions: true,
         }
     }
 }

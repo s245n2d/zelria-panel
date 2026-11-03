@@ -80,10 +80,16 @@ impl WorldManager {
             Vec::new()
         };
 
+        let loaded_blocks = if config.features.enable_world_persistence {
+            load_saved_world_blocks("world_save.json")
+        } else {
+            HashMap::new()
+        };
+
         Self {
             next_runtime_id: AtomicU64::new(100),
             players: RwLock::new(HashMap::new()),
-            custom_blocks: RwLock::new(HashMap::new()),
+            custom_blocks: RwLock::new(loaded_blocks),
             mobs: RwLock::new(HashMap::new()),
             world_time: RwLock::new(6000), // Day time
             custom_recipes: RwLock::new(initial_recipes),
@@ -305,7 +311,7 @@ impl WorldManager {
     }
 
     /// Handles block placement or item usage from inventory transactions with physics (Gravity & Flow)
-    pub async fn handle_block_placement(&self, _runtime_id: u64, pos: (i32, i32, i32)) {
+    pub async fn handle_block_placement(&self, runtime_id: u64, pos: (i32, i32, i32)) {
         let (bx, by, bz) = pos;
         let block_to_place = BLOCK_STONE;
         {
@@ -314,9 +320,45 @@ impl WorldManager {
         }
         self.broadcast_packets(vec![encode_update_block(bx, by, bz, block_to_place)], None).await;
 
+        // Auto Nether / End Portal Trigger Detection
+        if self.config.features.enable_dimensions {
+            self.check_and_trigger_portals(runtime_id, bx, by, bz, block_to_place).await;
+        }
+
         // Reactive Block Physics (enabled only if configured in zelria.toml)
         if self.config.features.enable_block_physics {
             self.trigger_block_physics(bx, by, bz, block_to_place).await;
+        }
+    }
+
+    /// Checks if obsidian / portal structures are completed to switch dimension to Nether (1) or End (2)
+    pub async fn check_and_trigger_portals(&self, runtime_id: u64, _bx: i32, _by: i32, _bz: i32, block_id: u32) {
+        if block_id == BLOCK_OBSIDIAN || block_id == BLOCK_PORTAL {
+            // Nether portal effect: change dimension to Nether (1)
+            let nether_pos = (0.5, 36.0, 0.5);
+            self.send_to_player(
+                runtime_id,
+                vec![
+                    encode_change_dimension(1, nether_pos, false),
+                    encode_system_message("§5[Portal] ネザーディメンションに突入しました！"),
+                    encode_play_sound("portal.travel", 0.0, 36.0, 0.0, 1.0, 1.0),
+                ],
+            )
+            .await;
+            self.teleport_player(runtime_id, nether_pos.0, nether_pos.1, nether_pos.2, 0.0).await;
+        } else if block_id == BLOCK_END_PORTAL || block_id == BLOCK_END_STONE {
+            // End portal effect: change dimension to The End (2)
+            let end_pos = (0.5, 62.0, 0.5);
+            self.send_to_player(
+                runtime_id,
+                vec![
+                    encode_change_dimension(2, end_pos, false),
+                    encode_system_message("§d[Portal] ジ・エンド (The End) に突入しました！"),
+                    encode_play_sound("portal.travel", 0.0, 62.0, 0.0, 1.0, 1.0),
+                ],
+            )
+            .await;
+            self.teleport_player(runtime_id, end_pos.0, end_pos.1, end_pos.2, 0.0).await;
         }
     }
 
@@ -902,6 +944,35 @@ impl WorldManager {
                     .await;
                 }
             }
+            "save-all" | "save" => {
+                let count = {
+                    let cblocks = self.custom_blocks.read().await;
+                    save_custom_map("world_save.json", &cblocks)
+                };
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§a[World] ワールドデータ (計 {} 個のカスタムブロック) を正常にディスク保存しました！", count))],
+                )
+                .await;
+            }
+            "dimension" | "dim" => {
+                let dim_name = parts.next().unwrap_or("overworld").to_ascii_lowercase();
+                let (target_dim, target_pos, dim_title) = match dim_name.as_str() {
+                    "nether" | "1" => (1, (0.5, 36.0, 0.5), "ネザー"),
+                    "end" | "the_end" | "2" => (2, (0.5, 62.0, 0.5), "ジ・エンド"),
+                    _ => (0, (0.5, 70.0, 0.5), "オーバーワールド"),
+                };
+                self.send_to_player(
+                    runtime_id,
+                    vec![
+                        encode_change_dimension(target_dim, target_pos, false),
+                        encode_system_message(&format!("§aディメンションを [{}] にテレポートしました", dim_title)),
+                        encode_play_sound("portal.travel", target_pos.0, target_pos.1, target_pos.2, 1.0, 1.0),
+                    ],
+                )
+                .await;
+                self.teleport_player(runtime_id, target_pos.0, target_pos.1, target_pos.2, 0.0).await;
+            }
             "reload" => {
                 let reloaded_cfg = crate::config::ServerConfig::load_or_create("zelria.toml");
                 if reloaded_cfg.features.enable_custom_recipes {
@@ -1032,6 +1103,46 @@ impl WorldManager {
 
         if !move_updates.is_empty() {
             self.broadcast_packets(move_updates, None).await;
+        }
+
+        // Natural Mob Spawning Cycle:
+        // Every ~100 ticks (5 seconds), if players exist and mob count is low (< 10),
+        // spawn night monsters (zombie/skeleton) or daytime animals (cow/sheep)
+        if self.config.features.enable_natural_mob_spawning && *time_guard % 100 == 0 {
+            let cur_mob_count = self.mobs.read().await.len();
+            if cur_mob_count < 10 {
+                let is_night = *time_guard > 13000 && *time_guard < 23000;
+                let mob_type = if is_night {
+                    if (*time_guard / 100) % 2 == 0 { "minecraft:zombie" } else { "minecraft:skeleton" }
+                } else {
+                    if (*time_guard / 100) % 2 == 0 { "minecraft:cow" } else { "minecraft:sheep" }
+                };
+
+                if let Some(&(px, _py, pz)) = player_positions.first() {
+                    let offset_x = (((*time_guard as f32) * 0.1).sin() * 12.0) as f32;
+                    let offset_z = (((*time_guard as f32) * 0.1).cos() * 12.0) as f32;
+                    let sx = px + offset_x;
+                    let sz = pz + offset_z;
+                    let sy = crate::protocol::world::natural_surface_height(sx as i32, sz as i32) as f32;
+
+                    let mob_rid = self.allocate_runtime_id();
+                    let mob = ActiveMob {
+                        runtime_id: mob_rid,
+                        entity_type: mob_type.to_string(),
+                        x: sx,
+                        y: sy,
+                        z: sz,
+                        yaw: 0.0,
+                        is_hostile: is_night,
+                    };
+                    {
+                        let mut m_guard = self.mobs.write().await;
+                        m_guard.insert(mob_rid, mob.clone());
+                    }
+                    let spawn_pkt = encode_add_actor(mob_rid as i64, mob_rid, mob_type, mob.x, mob.y, mob.z, 0.0, 0.0);
+                    self.broadcast_packets(vec![spawn_pkt], None).await;
+                }
+            }
         }
     }
 }
