@@ -523,13 +523,14 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             "[Bedrock] Sending StartGame (runtime_id={}) & world registries to '{}'...",
                             runtime_id, player_name
                         );
+                        let spawn_y = (crate::protocol::world::natural_surface_height(0, 0) as f32) + 2.0;
                         let init_packets = vec![
                             encode_jigsaw_structure_data(),
                             encode_voxel_shapes(),
                             encode_start_game(
                                 runtime_id,
                                 0.5,
-                                65.0,
+                                spawn_y,
                                 0.5,
                                 "1.26.60",
                                 "Zelria Network",
@@ -561,7 +562,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                     let radius_updated = encode_chunk_radius_updated(radius);
                     let publisher_update = encode_network_chunk_publisher_update(
                         0,
-                        65,
+                        (crate::protocol::world::natural_surface_height(0, 0)) + 2,
                         0,
                         (radius as u32) * 16,
                     );

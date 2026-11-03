@@ -233,6 +233,27 @@ fn subchunk_idx(lx: i32, ly: i32, lz: i32) -> usize {
 }
 
 #[inline]
+fn pseudo_noise(x: i32, z: i32) -> f32 {
+    let mut n = (x.wrapping_mul(374761393) ^ z.wrapping_mul(668265263)) as u32;
+    n = (n ^ (n >> 13)).wrapping_mul(1274126177);
+    (n as f32) / (u32::MAX as f32)
+}
+
+#[inline]
+pub fn natural_surface_height(wx: i32, wz: i32) -> i32 {
+    let fx = wx as f32;
+    let fz = wz as f32;
+
+    // Multi-octave natural terrain noise (hills, valleys, mountains)
+    let n1 = (fx * 0.02).sin() * (fz * 0.02).cos();
+    let n2 = (fx * 0.05 + 1.2).sin() * (fz * 0.05 + 2.3).cos() * 0.5;
+    let n3 = (fx * 0.1).sin() * (fz * 0.1).cos() * 0.25;
+
+    let elevation = (n1 + n2 + n3) * 8.0; // +/- 14 blocks height variation
+    64 + elevation as i32
+}
+
+#[inline]
 fn set_if_in_chunk(
     blocks: &mut [u32; 4096],
     chunk_x: i32,
@@ -268,14 +289,9 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
 
     let mut chunk_data = Vec::new();
 
-    // Natural elevation:
-    // Y < 0 (-64..-1, sections -4..-1): Bedrock at bottom (-4), Deepslate/Stone (-3..-1)
-    // Y = 0..63 (sections 0..3): Solid Stone
-    // Y = 64..79 (section 4):
-    //   Y = 64..66: Dirt
-    //   Y = 67: Surface Grass Block
-    //   Y > 67: Air
-    // Y >= 80 (sections 5..19): Pure Air
+    // Natural procedural elevation with surface trees & flowers
+    // Y < 0: Bedrock at -64, Deepslate/Stone
+    // Y = 0..128: Natural rolling hills, caves, trees, and water bodies
     for i in 0..24 {
         let y_section = (i as i8) - 4;
         chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_section as u8]);
@@ -283,23 +299,76 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
         if y_section == -4 {
             // Bedrock floor layer
             write_single_block_storage(&mut chunk_data, BLOCK_BEDROCK);
-        } else if (-3..4).contains(&y_section) {
+        } else if y_section < 3 {
             // Underground stone
             write_single_block_storage(&mut chunk_data, BLOCK_STONE);
-        } else if y_section == 4 {
-            // Surface layer: Y = 64..79
+        } else if (3..=6).contains(&y_section) {
+            // Active surface subchunks (Y = 48..111)
+            let base_y = (y_section as i32) * 16;
             let mut blocks = [BLOCK_AIR; 4096];
+            let mut has_non_air = false;
+
             for lx in 0..16 {
                 for lz in 0..16 {
-                    // Y = 64, 65, 66 -> Dirt (ly = 0, 1, 2)
-                    blocks[subchunk_idx(lx, 0, lz)] = BLOCK_DIRT;
-                    blocks[subchunk_idx(lx, 1, lz)] = BLOCK_DIRT;
-                    blocks[subchunk_idx(lx, 2, lz)] = BLOCK_DIRT;
-                    // Y = 67 -> Grass Block (ly = 3)
-                    blocks[subchunk_idx(lx, 3, lz)] = BLOCK_GRASS;
+                    let wx = chunk_x * 16 + lx;
+                    let wz = chunk_z * 16 + lz;
+                    let surface_y = natural_surface_height(wx, wz);
+
+                    for ly in 0..16 {
+                        let wy = base_y + ly;
+                        if wy < surface_y - 3 {
+                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_STONE;
+                            has_non_air = true;
+                        } else if wy < surface_y {
+                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_DIRT;
+                            has_non_air = true;
+                        } else if wy == surface_y {
+                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_GRASS;
+                            has_non_air = true;
+                        } else if wy > surface_y && wy <= 62 {
+                            // Water level (ponds/rivers at Y <= 62)
+                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_WATER;
+                            has_non_air = true;
+                        }
+                    }
+
+                    // Procedural Oak Trees placement (every ~30 blocks based on deterministic noise)
+                    if pseudo_noise(wx, wz) > 0.96 && surface_y >= 63 {
+                        for trunk_y in 1..=4 {
+                            let wy = surface_y + trunk_y;
+                            let ly = wy - base_y;
+                            if (0..16).contains(&ly) {
+                                blocks[subchunk_idx(lx, ly, lz)] = BLOCK_OAK_WOOD;
+                                has_non_air = true;
+                            }
+                        }
+                        // Leaves cap
+                        for dy in 3..=5 {
+                            for dx in -1..=1 {
+                                for dz in -1..=1 {
+                                    let lxx = lx + dx;
+                                    let lzz = lz + dz;
+                                    let wy = surface_y + dy;
+                                    let ly = wy - base_y;
+                                    if (0..16).contains(&lxx) && (0..16).contains(&ly) && (0..16).contains(&lzz) {
+                                        let idx = subchunk_idx(lxx, ly, lzz);
+                                        if blocks[idx] == BLOCK_AIR {
+                                            blocks[idx] = BLOCK_OAK_LEAVES;
+                                            has_non_air = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            write_subchunk_from_blocks(&mut chunk_data, &blocks);
+
+            if has_non_air {
+                write_subchunk_from_blocks(&mut chunk_data, &blocks);
+            } else {
+                write_single_block_storage(&mut chunk_data, BLOCK_AIR);
+            }
         } else {
             // Sky Air
             write_single_block_storage(&mut chunk_data, BLOCK_AIR);

@@ -902,11 +902,35 @@ impl WorldManager {
                     .await;
                 }
             }
+            "reload" => {
+                let reloaded_cfg = crate::config::ServerConfig::load_or_create("zelria.toml");
+                if reloaded_cfg.features.enable_custom_recipes {
+                    let mut r_guard = self.custom_recipes.write().await;
+                    r_guard.clear();
+                    for r in &reloaded_cfg.custom_recipes {
+                        r_guard.push(CustomRecipe {
+                            recipe_id: r.recipe_id.clone(),
+                            input_item_id: r.input_item_id,
+                            input_count: r.input_count,
+                            output_item_id: r.output_item_id,
+                            output_count: r.output_count,
+                            crafting_block: r.crafting_block.clone(),
+                        });
+                    }
+                    let all_recipes = r_guard.clone();
+                    self.broadcast_packets(vec![encode_crafting_data_custom(&all_recipes)], None).await;
+                }
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§a[Zelria] 設定ファイル (zelria.toml) をリロードし、全プレイヤーへ同期しました！")],
+                )
+                .await;
+            }
             "help" => {
                 self.send_to_player(
                     runtime_id,
                     vec![encode_system_message(
-                        "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/execute [as|at <target>] run <command...> §7- 代理コマンド実行\n§e/advancement grant <target> <id> §7- 進捗/実績解除 & レシピ解放\n§e/recipe give <target> <id> §7- 独自レシピの付与\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
+                        "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/execute [as|at <target>] run <command...> §7- 代理コマンド実行\n§e/reload §7- 設定(zelria.toml)と独自レシピの即時リロード\n§e/advancement grant <target> <id> §7- 進捗/実績解除 & レシピ解放\n§e/recipe give <target> <id> §7- 独自レシピの付与\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
                     )],
                 )
                 .await;
