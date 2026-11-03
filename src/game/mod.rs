@@ -10,6 +10,14 @@ use crate::protocol::world::*;
 
 pub type ActiveGameMode = GameWorld;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinigameState {
+    Waiting,
+    Countdown(u32),
+    InGame,
+    Ending(u32),
+}
+
 #[derive(Debug, Clone)]
 pub struct ConnectedPlayer {
     pub runtime_id: u64,
@@ -30,6 +38,7 @@ pub struct ConnectedPlayer {
     pub in_dimension_switch: bool,
     pub portal_cooldown_ticks: u32,
     pub parkour_checkpoint: u32,
+    pub is_alive: bool,
     pub tx: mpsc::UnboundedSender<Vec<(u16, Vec<u8>)>>,
 }
 
@@ -49,6 +58,10 @@ pub struct WorldManager {
     decay_blocks: RwLock<Vec<PendingDecayBlock>>,
     tnt_arena_dirty: RwLock<bool>,
     spleef_arena_dirty: RwLock<bool>,
+    // Game loop state machine for each minigame
+    tnt_state: RwLock<MinigameState>,
+    spleef_state: RwLock<MinigameState>,
+    sumo_state: RwLock<MinigameState>,
 }
 
 impl Default for WorldManager {
@@ -78,6 +91,9 @@ impl WorldManager {
             decay_blocks: RwLock::new(Vec::new()),
             tnt_arena_dirty: RwLock::new(false),
             spleef_arena_dirty: RwLock::new(false),
+            tnt_state: RwLock::new(MinigameState::Waiting),
+            spleef_state: RwLock::new(MinigameState::Waiting),
+            sumo_state: RwLock::new(MinigameState::Waiting),
         }
     }
 
@@ -794,6 +810,12 @@ impl WorldManager {
                 ActiveGameMode::Sumo => "Sumo",
                 ActiveGameMode::Hub => "Hub",
             };
+            {
+                let mut guard = self.players.write().await;
+                if let Some(p) = guard.get_mut(&runtime_id) {
+                    p.is_alive = false;
+                }
+            }
             self.teleport_player(
                 runtime_id,
                 0.5,
@@ -1011,7 +1033,7 @@ impl WorldManager {
         self.broadcast_packets(vec![chat_pkt], None).await;
     }
 
-    /// Runs at 10Hz (every 100ms) to process TNT Run block decay, Sumo solo knockback waves, and cooldowns.
+    /// Runs at 10Hz (every 100ms) to process TNT Run block decay, Minigame State Machines, and cooldowns.
     pub async fn tick_10hz(&self) {
         // 1. Cooldowns
         {
@@ -1049,6 +1071,193 @@ impl WorldManager {
 
         if !block_updates.is_empty() {
             self.broadcast_packets(block_updates, None).await;
+        }
+
+        // 3. Process Minigame State Machines (TNT Run, Spleef, Sumo)
+        self.tick_minigame_state(ActiveGameMode::TntRun).await;
+        self.tick_minigame_state(ActiveGameMode::Spleef).await;
+        self.tick_minigame_state(ActiveGameMode::Sumo).await;
+    }
+
+    /// Progresses countdowns, starts matches, and handles endings for each minigame world.
+    async fn tick_minigame_state(&self, game: ActiveGameMode) {
+        let (state_ref, arena_name) = match game {
+            ActiveGameMode::TntRun => (&self.tnt_state, "TNT Run"),
+            ActiveGameMode::Spleef => (&self.spleef_state, "Spleef"),
+            ActiveGameMode::Sumo => (&self.sumo_state, "Sumo"),
+            ActiveGameMode::Hub => return,
+        };
+
+        let mut state = state_ref.write().await;
+        let players_in_world: Vec<(u64, String, bool)> = {
+            let guard = self.players.read().await;
+            guard
+                .values()
+                .filter(|p| p.current_world == game)
+                .map(|p| (p.runtime_id, p.name.clone(), p.is_alive))
+                .collect()
+        };
+
+        let total_players = players_in_world.len();
+        let alive_players: Vec<&(u64, String, bool)> =
+            players_in_world.iter().filter(|p| p.2).collect();
+
+        match *state {
+            MinigameState::Waiting => {
+                if total_players >= 1 {
+                    // Start countdown: 100 ticks = 10 seconds
+                    *state = MinigameState::Countdown(100);
+                    let msg = encode_system_message(&format!(
+                        "§b§l[{}] §eプレイヤーが参加しました！ §a10秒後に試合が始まります！",
+                        arena_name
+                    ));
+                    self.broadcast_to_world(game, vec![msg]).await;
+                }
+            }
+            MinigameState::Countdown(ref mut ticks) => {
+                if total_players == 0 {
+                    *state = MinigameState::Waiting;
+                    return;
+                }
+                *ticks = ticks.saturating_sub(1);
+                let t = *ticks;
+                // Announce at 5s, 3s, 2s, 1s
+                if t == 50 || t == 30 || t == 20 || t == 10 {
+                    let sec = t / 10;
+                    let title = encode_set_title(
+                        TITLE_TYPE_TITLE,
+                        &format!("§e§l{}", sec),
+                        2,
+                        16,
+                        2,
+                    );
+                    let sound = encode_level_sound_event("note.pling", 0.0, 100.0, 0.0);
+                    self.broadcast_to_world(game, vec![title, sound]).await;
+                } else if t == 0 {
+                    // Start the game!
+                    *state = MinigameState::InGame;
+                    let (ax, ay, az, ayaw) = game.arena_spawn();
+
+                    // Teleport all participants to the arena surface and mark alive
+                    {
+                        let mut guard = self.players.write().await;
+                        for p in guard.values_mut() {
+                            if p.current_world == game {
+                                p.is_alive = true;
+                                p.x = ax;
+                                p.y = ay + 1.62;
+                                p.z = az;
+                            }
+                        }
+                    }
+
+                    for (pid, _, _) in players_in_world {
+                        let tp = encode_move_player(
+                            pid,
+                            ax,
+                            ay + 1.62,
+                            az,
+                            0.0,
+                            ayaw,
+                            ayaw,
+                            MOVE_MODE_TELEPORT,
+                            true,
+                        );
+                        let title = encode_set_title(TITLE_TYPE_TITLE, "§a§lSTART!", 5, 30, 10);
+                        let sub = encode_set_title(
+                            TITLE_TYPE_SUBTITLE,
+                            "§f生き残りをかけて戦え！",
+                            5,
+                            30,
+                            10,
+                        );
+                        let sound = encode_level_sound_event("random.levelup", ax, ay, az);
+                        self.send_to_player(pid, vec![tp, title, sub, sound]).await;
+                    }
+                }
+            }
+            MinigameState::InGame => {
+                if total_players == 0 {
+                    *state = MinigameState::Waiting;
+                    return;
+                }
+                // Check win condition
+                if total_players >= 2 && alive_players.len() <= 1 {
+                    let winner_name = alive_players
+                        .first()
+                        .map(|p| p.1.as_str())
+                        .unwrap_or("なし");
+                    let win_title = encode_set_title(
+                        TITLE_TYPE_TITLE,
+                        &format!("§6§lVICTORY!"),
+                        5,
+                        50,
+                        15,
+                    );
+                    let win_sub = encode_set_title(
+                        TITLE_TYPE_SUBTITLE,
+                        &format!("§e勝者: §b{}", winner_name),
+                        5,
+                        50,
+                        15,
+                    );
+                    let win_msg = encode_system_message(&format!(
+                        "§6§l★ [{}] ゲーム終了！ 勝者: §e{} §6🎉",
+                        arena_name, winner_name
+                    ));
+                    self.broadcast_to_world(game, vec![win_title, win_sub, win_msg])
+                        .await;
+                    *state = MinigameState::Ending(50); // 5 seconds ending screen
+                }
+            }
+            MinigameState::Ending(ref mut ticks) => {
+                *ticks = ticks.saturating_sub(1);
+                if *ticks == 0 {
+                    *state = MinigameState::Waiting;
+                    // Reset arena blocks
+                    match game {
+                        ActiveGameMode::TntRun => self.reset_tnt_arena().await,
+                        ActiveGameMode::Spleef => self.reset_spleef_arena().await,
+                        _ => {}
+                    }
+                    // Teleport all remaining players back to the waiting lobby
+                    let (lx, ly, lz, lyaw) = game.lobby_spawn();
+                    let pids: Vec<u64> = self
+                        .players
+                        .read()
+                        .await
+                        .values()
+                        .filter(|p| p.current_world == game)
+                        .map(|p| p.runtime_id)
+                        .collect();
+                    for pid in pids {
+                        self.teleport_player(
+                            pid,
+                            lx,
+                            ly,
+                            lz,
+                            lyaw,
+                            game,
+                            "§b待機ロビー",
+                            "§7次の試合をお待ちください",
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Broadcasts packets strictly to players in a specific world.
+    pub async fn broadcast_to_world(&self, world: GameWorld, packets: Vec<(u16, Vec<u8>)>) {
+        if packets.is_empty() {
+            return;
+        }
+        let players_guard = self.players.read().await;
+        for p in players_guard.values() {
+            if p.current_world == world {
+                let _ = p.tx.send(packets.clone());
+            }
         }
     }
 }

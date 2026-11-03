@@ -315,335 +315,59 @@ fn set_if_in_chunk(
     }
 }
 
-/// Populates the Grand Zelria Hub & Sky Arenas into a 16x16x16 subchunk.
+/// Populates the Grand Zelria Hub platform (a clean, elegant 31-radius circular floating lobby).
 fn build_grand_hub_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Option<[u32; 4096]> {
-    if !(-4..=4).contains(&chunk_x) || !(-4..=4).contains(&chunk_z) {
-        if y_section == 4 {
-            let mut blocks = [BLOCK_AIR; 4096];
-            for lx in 0..16 {
-                for lz in 0..16 {
-                    blocks[subchunk_idx(lx, 0, lz)] = BLOCK_GRASS;
-                }
-            }
-            return Some(blocks);
-        }
+    if !(-3..=3).contains(&chunk_x) || !(-3..=3).contains(&chunk_z) {
         return None;
     }
 
-    if y_section != 4 && y_section != 6 {
+    if y_section != 4 {
         return None;
     }
 
     let y_base = (y_section as i32) * 16;
     let mut blocks = [BLOCK_AIR; 4096];
+    let mut modified = false;
 
-    // --- Y_SECTION 4: Y = 64..79 (Grand Hub Plaza, Portals, Dome, Parkour) ---
-    if y_section == 4 {
-        for lx in 0..16 {
-            for lz in 0..16 {
-                let wx = chunk_x * 16 + lx;
-                let wz = chunk_z * 16 + lz;
-                let dist_sq = wx * wx + wz * wz;
+    // Y = 64: Clean Lobby floor
+    for lx in 0..16 {
+        for lz in 0..16 {
+            let wx = chunk_x * 16 + lx;
+            let wz = chunk_z * 16 + lz;
+            let dist_sq = wx * wx + wz * wz;
 
-                // 1. Main Floor at Y = 64
+            if dist_sq <= 400 {
+                // Radius 20 arena/lobby floor
                 let floor = if dist_sq <= 4 {
-                    BLOCK_SEA_LANTERN
-                } else if dist_sq <= 16 {
+                    BLOCK_SEA_LANTERN // Center spawn
+                } else if dist_sq <= 25 {
                     BLOCK_GOLD
-                } else if dist_sq <= 49 {
-                    if (wx + wz) % 2 == 0 {
-                        BLOCK_QUARTZ
-                    } else {
-                        BLOCK_CYAN_CONCRETE
-                    }
-                } else if wx.abs() <= 2 && (-19..=-7).contains(&wz) {
-                    // North Red Carpet to TNT Run Portal
-                    if wx == 0 {
-                        BLOCK_GOLD
-                    } else {
-                        BLOCK_RED_CONCRETE
-                    }
-                } else if wz.abs() <= 2 && (7..=19).contains(&wx) {
-                    // East Aqua Carpet to Spleef Portal
-                    if wz == 0 {
-                        BLOCK_SEA_LANTERN
-                    } else {
-                        BLOCK_CYAN_CONCRETE
-                    }
-                } else if wz.abs() <= 2 && (-19..=-7).contains(&wx) {
-                    // West Orange Carpet to Sumo Portal
-                    if wz == 0 {
-                        BLOCK_GOLD
-                    } else {
-                        BLOCK_ORANGE_CONCRETE
-                    }
-                } else if wx.abs() <= 2 && (7..=15).contains(&wz) {
-                    // South Emerald Carpet to Parkour Start
-                    if wx == 0 {
-                        BLOCK_EMERALD
-                    } else {
-                        BLOCK_LIME_CONCRETE
-                    }
-                } else if dist_sq <= 961 {
-                    // Circular Grand Plaza (Radius 31)
-                    if dist_sq >= 841 {
-                        // Outer Ornate Rim (Radius 29..31)
-                        BLOCK_QUARTZ_BRICKS
-                    } else if wx % 8 == 0 || wz % 8 == 0 {
-                        BLOCK_SEA_LANTERN
-                    } else if (wx.abs() + wz.abs()) % 12 == 0 {
-                        BLOCK_DIAMOND
-                    } else {
-                        BLOCK_QUARTZ
-                    }
-                } else {
-                    BLOCK_GRASS
-                };
-                blocks[subchunk_idx(lx, 0, lz)] = floor;
-
-                // Outer Plaza Perimeter Fence / Pillars (Radius 30..31)
-                if (900..=961).contains(&dist_sq) {
-                    blocks[subchunk_idx(lx, 1, lz)] = BLOCK_QUARTZ_BRICKS;
-                    if wx % 6 == 0 || wz % 6 == 0 {
-                        for wy in 65..=69 {
-                            set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, wy, wz, BLOCK_QUARTZ);
-                        }
-                        set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 70, wz, BLOCK_SEA_LANTERN);
-                    }
-                }
-            }
-        }
-
-        // 2. Central Spawn Temple Pillars & Glass Canopy
-        let temple_pillars = [
-            (6, 6),
-            (-6, 6),
-            (6, -6),
-            (-6, -6),
-            (9, 0),
-            (-9, 0),
-            (0, 9),
-            (0, -9),
-        ];
-        for (px, pz) in temple_pillars {
-            for wy in 65..=72 {
-                let blk = if wy == 65 || wy == 72 {
-                    BLOCK_GOLD
-                } else if wy == 69 {
-                    BLOCK_SEA_LANTERN
-                } else {
+                } else if (dist_sq >= 324 && dist_sq <= 400) {
+                    BLOCK_QUARTZ_BRICKS // Perimeter ring
+                } else if (wx + wz).rem_euclid(2) == 0 {
                     BLOCK_QUARTZ
-                };
-                set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, wy, pz, blk);
-            }
-        }
-
-        // Temple Halo Ring at Y = 73 (radius 8..9)
-        for wx in -9..=9 {
-            for wz in -9..=9 {
-                let d2 = wx * wx + wz * wz;
-                if (60..=85).contains(&d2) {
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 73, wz, BLOCK_GOLD);
-                } else if d2 < 60 && (d2 % 7 == 0) {
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 74, wz, BLOCK_GLASS);
-                }
-            }
-        }
-
-        // 3. THREE MINIGAME PORTAL ARCHWAYS
-        // (A) North Portal: TNT Run at Z = -18, X = -3..=3
-        for px in -3..=3 {
-            for pz in -20..=-16 {
-                set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, 64, pz, BLOCK_REDSTONE);
-            }
-            for wy in 65..=71 {
-                if px == -3 || px == 3 || wy == 71 {
-                    let b = if (wy + px).rem_euclid(2) == 0 {
-                        BLOCK_RED_CONCRETE
-                    } else {
-                        BLOCK_GOLD
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, wy, -19, b);
-                } else if (-2..=2).contains(&px) && (65..=70).contains(&wy) {
-                    // Glowing portal backdrop at Z = -20
-                    set_if_in_chunk(
-                        &mut blocks,
-                        chunk_x,
-                        chunk_z,
-                        y_base,
-                        px,
-                        wy,
-                        -20,
-                        BLOCK_SEA_LANTERN,
-                    );
-                }
-            }
-        }
-
-        // (B) East Portal: Spleef at X = 18, Z = -3..=3
-        for pz in -3..=3 {
-            for px in 16..=20 {
-                set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, 64, pz, BLOCK_DIAMOND);
-            }
-            for wy in 65..=71 {
-                if pz == -3 || pz == 3 || wy == 71 {
-                    let b = if (wy + pz).rem_euclid(2) == 0 {
-                        BLOCK_CYAN_CONCRETE
-                    } else {
-                        BLOCK_SNOW
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, 19, wy, pz, b);
-                } else if (-2..=2).contains(&pz) && (65..=70).contains(&wy) {
-                    set_if_in_chunk(
-                        &mut blocks,
-                        chunk_x,
-                        chunk_z,
-                        y_base,
-                        20,
-                        wy,
-                        pz,
-                        BLOCK_SEA_LANTERN,
-                    );
-                }
-            }
-        }
-
-        // (C) West Portal: Sumo Knockback at X = -18, Z = -3..=3
-        for pz in -3..=3 {
-            for px in -20..=-16 {
-                set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, 64, pz, BLOCK_GOLD);
-            }
-            for wy in 65..=71 {
-                if pz == -3 || pz == 3 || wy == 71 {
-                    let b = if (wy + pz).rem_euclid(2) == 0 {
-                        BLOCK_ORANGE_CONCRETE
-                    } else {
-                        BLOCK_GOLD
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, -19, wy, pz, b);
-                } else if (-2..=2).contains(&pz) && (65..=70).contains(&wy) {
-                    set_if_in_chunk(
-                        &mut blocks,
-                        chunk_x,
-                        chunk_z,
-                        y_base,
-                        -20,
-                        wy,
-                        pz,
-                        BLOCK_GLOWSTONE,
-                    );
-                }
-            }
-        }
-
-        // 4. HUB PARKOUR COURSE (Spiraling from South (0, 65, 13) up to Goal Crown at (0, 77, 25))
-        let parkour_steps: &[(i32, i32, i32, u32)] = &[
-            (0, 65, 13, BLOCK_EMERALD),
-            (3, 66, 15, BLOCK_LIME_CONCRETE),
-            (6, 67, 17, BLOCK_LIME_CONCRETE),
-            (9, 68, 15, BLOCK_GOLD),
-            (11, 69, 12, BLOCK_CYAN_CONCRETE),
-            (13, 70, 9, BLOCK_CYAN_CONCRETE),
-            (11, 71, 6, BLOCK_DIAMOND),
-            (8, 72, 8, BLOCK_PURPLE_CONCRETE),
-            (5, 73, 11, BLOCK_PURPLE_CONCRETE),
-            (2, 74, 14, BLOCK_GOLD),
-            (-1, 75, 17, BLOCK_ORANGE_CONCRETE),
-            (-1, 76, 21, BLOCK_ORANGE_CONCRETE),
-        ];
-        for &(px, py, pz, blk) in parkour_steps {
-            set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, px, py, pz, blk);
-            // Add a glowing core under every 3rd platform
-            set_if_in_chunk(
-                &mut blocks,
-                chunk_x,
-                chunk_z,
-                y_base,
-                px,
-                py - 1,
-                pz,
-                BLOCK_SEA_LANTERN,
-            );
-        }
-
-        // Parkour Goal Platform at (X: -2..=2, Y: 77, Z: 23..=27)
-        for gx in -2i32..=2i32 {
-            for gz in 23i32..=27i32 {
-                let b = if gx == 0 && gz == 25 {
-                    BLOCK_EMERALD
-                } else if gx.abs() == 2 || (gz - 25).abs() == 2 {
-                    BLOCK_GOLD
                 } else {
-                    BLOCK_SEA_LANTERN
+                    BLOCK_CYAN_CONCRETE
                 };
-                set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, gx, 77, gz, b);
-            }
-        }
-    }
+                blocks[subchunk_idx(lx, 64 - y_base, lz)] = floor;
+                modified = true;
 
-    // --- Y_SECTION 6: Y = 96..111 (Sky Minigame Arenas at Y = 100) ---
-    if y_section == 6 {
-        // 1. TNT Run Arena centered at (0, 100, 0), radius 11
-        for wx in -11i32..=11i32 {
-            for wz in -11i32..=11i32 {
-                let d2 = wx * wx + wz * wz;
-                if d2 <= 121 {
-                    let b = if d2 >= 100 {
-                        BLOCK_RED_CONCRETE
-                    } else if (wx + wz).rem_euclid(2) == 0 {
-                        BLOCK_GOLD
-                    } else {
-                        BLOCK_YELLOW_CONCRETE
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 100, wz, b);
-                }
-                // Glass spectator ring at Y=104
-                if (110..=121).contains(&d2) {
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 104, wz, BLOCK_SEA_LANTERN);
-                }
-            }
-        }
-
-        // 2. Spleef Arena centered at (38, 100, 0), radius 11
-        for wx in 27..=49 {
-            for wz in -11..=11 {
-                let dx = wx - 38;
-                let d2 = dx * dx + wz * wz;
-                if d2 <= 121 {
-                    let b = if d2 >= 100 {
-                        BLOCK_DIAMOND
-                    } else {
-                        BLOCK_SNOW
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 100, wz, b);
-                }
-            }
-        }
-
-        // 3. Sumo Knockback Ring centered at (-38, 100, 0), radius 7
-        for wx in -45..=-31 {
-            for wz in -7..=7 {
-                let dx = wx + 38;
-                let d2 = dx * dx + wz * wz;
-                if d2 <= 49 {
-                    let b = if d2 >= 36 {
-                        BLOCK_RED_CONCRETE
-                    } else if d2 <= 4 {
-                        BLOCK_SEA_LANTERN
-                    } else {
-                        BLOCK_GOLD
-                    };
-                    set_if_in_chunk(&mut blocks, chunk_x, chunk_z, y_base, wx, 100, wz, b);
+                // Border fence / wall at radius 19..20
+                if (361..=400).contains(&dist_sq) {
+                    blocks[subchunk_idx(lx, 65 - y_base, lz)] = BLOCK_GLASS;
+                    if dist_sq == 400 && (wx % 4 == 0 || wz % 4 == 0) {
+                        blocks[subchunk_idx(lx, 66 - y_base, lz)] = BLOCK_SEA_LANTERN;
+                    }
                 }
             }
         }
     }
 
-    Some(blocks)
+    if modified { Some(blocks) } else { None }
 }
 
 /// Populates the dedicated TNT Run World:
-/// - Dedicated Floating Lobby Platform at Y=125 (Glass floor, quartz walls, portal back to Hub, game launch button)
+/// - Lobby Platform at Y=124 (Radius 9)
 /// - Top Floor TNT Run Arena at Y=100 (Radius 14)
 /// - Mid Floor TNT Run Arena at Y=85 (Radius 16)
 /// - Bottom Floor TNT Run Arena at Y=70 (Radius 18)
@@ -656,7 +380,7 @@ fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Opt
     let mut blocks = [BLOCK_AIR; 4096];
     let mut modified = false;
 
-    // Section 7: Y = 112..127 -> Dedicated Waiting Lobby at Y=124..127
+    // Section 7: Y = 112..127 -> Dedicated Waiting Lobby at Y=124
     if y_section == 7 {
         for lx in 0..16 {
             for lz in 0..16 {
@@ -664,26 +388,18 @@ fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Opt
                 let wz = chunk_z * 16 + lz;
                 let dist_sq = wx * wx + wz * wz;
 
-                // Lobby Floor at Y=124: 17x17 circular platform with viewing glass center
                 if dist_sq <= 81 {
-                    let b = if dist_sq <= 16 {
-                        BLOCK_GLASS // Look down at the arena below!
-                    } else if dist_sq >= 64 {
-                        BLOCK_RED_CONCRETE
+                    let b = if dist_sq <= 9 {
+                        BLOCK_GLASS // Look down at arena
                     } else if (wx + wz).rem_euclid(2) == 0 {
                         BLOCK_QUARTZ
                     } else {
-                        BLOCK_GOLD
+                        BLOCK_RED_CONCRETE
                     };
                     blocks[subchunk_idx(lx, 124 - y_base, lz)] = b;
                     modified = true;
-
-                    // Protective glass railing at Y=125
                     if (72..=81).contains(&dist_sq) {
                         blocks[subchunk_idx(lx, 125 - y_base, lz)] = BLOCK_GLASS;
-                        if dist_sq == 81 && (wx == 0 || wz == 0) {
-                            blocks[subchunk_idx(lx, 126 - y_base, lz)] = BLOCK_SEA_LANTERN;
-                        }
                     }
                 }
             }
@@ -698,9 +414,7 @@ fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Opt
                 let wz = chunk_z * 16 + lz;
                 let dist_sq = wx * wx + wz * wz;
                 if dist_sq <= 196 {
-                    let b = if dist_sq >= 169 {
-                        BLOCK_RED_CONCRETE
-                    } else if (wx + wz).rem_euclid(2) == 0 {
+                    let b = if (wx + wz).rem_euclid(2) == 0 {
                         BLOCK_GOLD
                     } else {
                         BLOCK_YELLOW_CONCRETE
@@ -720,12 +434,10 @@ fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Opt
                 let wz = chunk_z * 16 + lz;
                 let dist_sq = wx * wx + wz * wz;
                 if dist_sq <= 256 {
-                    let b = if dist_sq >= 225 {
-                        BLOCK_ORANGE_CONCRETE
-                    } else if (wx + wz).rem_euclid(2) == 0 {
+                    let b = if (wx + wz).rem_euclid(2) == 0 {
                         BLOCK_RED_CONCRETE
                     } else {
-                        BLOCK_QUARTZ
+                        BLOCK_ORANGE_CONCRETE
                     };
                     blocks[subchunk_idx(lx, 85 - y_base, lz)] = b;
                     modified = true;
@@ -742,9 +454,7 @@ fn build_tntrun_world_subchunk(chunk_x: i32, chunk_z: i32, y_section: i8) -> Opt
                 let wz = chunk_z * 16 + lz;
                 let dist_sq = wx * wx + wz * wz;
                 if dist_sq <= 324 {
-                    let b = if dist_sq >= 289 {
-                        BLOCK_OBSIDIAN
-                    } else if (wx + wz).rem_euclid(2) == 0 {
+                    let b = if (wx + wz).rem_euclid(2) == 0 {
                         BLOCK_PURPLE_CONCRETE
                     } else {
                         BLOCK_AMETHYST

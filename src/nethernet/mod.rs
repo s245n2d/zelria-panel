@@ -616,6 +616,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             in_dimension_switch: false,
                             portal_cooldown_ticks: 20,
                             parkour_checkpoint: 0,
+                            is_alive: true,
                             tx: tx.clone(),
                         };
                         world_mgr.register_player(connected_player).await;
