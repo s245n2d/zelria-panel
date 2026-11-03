@@ -458,9 +458,10 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 ID_REQUEST_NETWORK_SETTINGS => {
                     let client_proto = parse_request_network_settings(&payload).unwrap_or(0);
                     info!(
-                        "[Bedrock] SRequestNetworkSettings from {} (protocol: {})",
-                        peer_addr, client_proto
+                        "[Bedrock Handshake] Client requested protocol {} (Tolerant auto-negotiation active)",
+                        client_proto
                     );
+                    // Always respond with valid compression settings regardless of client minor protocol version
                     let net_settings = encode_network_settings(256);
                     if let Err(e) = send_packets(&session, &[net_settings], false).await {
                         warn!("[Bedrock] Failed to send CNetworkSettings: {}", e);

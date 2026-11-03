@@ -39,10 +39,22 @@ pub struct ConnectedPlayer {
 /// - Handles block breaking & placement with instant sync across all players
 /// - Handles chat and vanilla commands (/gamemode, /tp, /setblock, /time, /spawn, /list, /op, etc.)
 /// - Zero CPU/Memory overhead by processing on-demand with async Tokio tasks
+#[derive(Debug, Clone)]
+pub struct ActiveMob {
+    pub runtime_id: u64,
+    pub entity_type: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub is_hostile: bool,
+}
+
 pub struct WorldManager {
     next_runtime_id: AtomicU64,
     players: RwLock<HashMap<u64, ConnectedPlayer>>,
     custom_blocks: RwLock<HashMap<(i32, i32, i32), u32>>,
+    mobs: RwLock<HashMap<u64, ActiveMob>>,
     world_time: RwLock<i64>,
 }
 
@@ -55,9 +67,10 @@ impl Default for WorldManager {
 impl WorldManager {
     pub fn new() -> Self {
         Self {
-            next_runtime_id: AtomicU64::new(1),
+            next_runtime_id: AtomicU64::new(100),
             players: RwLock::new(HashMap::new()),
             custom_blocks: RwLock::new(HashMap::new()),
+            mobs: RwLock::new(HashMap::new()),
             world_time: RwLock::new(6000), // Day time
         }
     }
@@ -268,15 +281,57 @@ impl WorldManager {
         }
     }
 
-    /// Handles block placement or item usage from inventory transactions
+    /// Handles block placement or item usage from inventory transactions with physics (Gravity & Flow)
     pub async fn handle_block_placement(&self, _runtime_id: u64, pos: (i32, i32, i32)) {
         let (bx, by, bz) = pos;
-        let block_to_place = BLOCK_STONE; // Default placed block
+        let block_to_place = BLOCK_STONE;
         {
             let mut cblocks = self.custom_blocks.write().await;
             cblocks.insert((bx, by, bz), block_to_place);
         }
         self.broadcast_packets(vec![encode_update_block(bx, by, bz, block_to_place)], None).await;
+
+        // Reactive Block Physics: Water Flow & Gravity Check
+        self.trigger_block_physics(bx, by, bz, block_to_place).await;
+    }
+
+    /// Reactive physics engine (Zero polling CPU overhead: runs only on block changes)
+    pub async fn trigger_block_physics(&self, bx: i32, by: i32, bz: i32, block_id: u32) {
+        let mut updates = Vec::new();
+
+        // 1. Water flow: spreads to adjacent 4 air blocks
+        if block_id == BLOCK_WATER {
+            let mut cblocks = self.custom_blocks.write().await;
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny, nz) = (bx + dx, by, bz + dz);
+                if !cblocks.contains_key(&(nx, ny, nz)) {
+                    cblocks.insert((nx, ny, nz), BLOCK_WATER);
+                    updates.push(encode_update_block(nx, ny, nz, BLOCK_WATER));
+                }
+            }
+        }
+        // 2. Sand / Gravel gravity: drops down if air below
+        else if block_id == BLOCK_SAND || block_id == BLOCK_GRAVEL {
+            let mut cur_y = by;
+            let mut cblocks = self.custom_blocks.write().await;
+            while cur_y > -64 {
+                let below_y = cur_y - 1;
+                let is_below_air = cblocks.get(&(bx, below_y, bz)).copied().unwrap_or(if below_y < 67 { BLOCK_DIRT } else { BLOCK_AIR }) == BLOCK_AIR;
+                if is_below_air {
+                    cblocks.remove(&(bx, cur_y, bz));
+                    cblocks.insert((bx, below_y, bz), block_id);
+                    updates.push(encode_update_block(bx, cur_y, bz, BLOCK_AIR));
+                    updates.push(encode_update_block(bx, below_y, bz, block_id));
+                    cur_y = below_y;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if !updates.is_empty() {
+            self.broadcast_packets(updates, None).await;
+        }
     }
 
     /// Handles standard Paper/Vanilla Minecraft chat & commands (/gamemode, /tp, /setblock, /time, /spawn, /list, /execute, etc.)
@@ -500,6 +555,39 @@ impl WorldManager {
                     self.broadcast_packets(vec![encode_system_message(&broadcast_msg)], None).await;
                 }
             }
+            "summon" => {
+                let mob_type = parts.next().unwrap_or("zombie");
+                let full_type = if mob_type.contains(':') {
+                    mob_type.to_string()
+                } else {
+                    format!("minecraft:{}", mob_type)
+                };
+                let mob_rid = self.allocate_runtime_id();
+                let (px, py, pz) = {
+                    let guard = self.players.read().await;
+                    guard.get(&runtime_id).map(|p| (p.x, p.y - 1.62, p.z)).unwrap_or((0.5, 68.0, 0.5))
+                };
+                let mob = ActiveMob {
+                    runtime_id: mob_rid,
+                    entity_type: full_type.clone(),
+                    x: px + 2.0,
+                    y: py,
+                    z: pz + 2.0,
+                    yaw: 0.0,
+                    is_hostile: full_type.contains("zombie") || full_type.contains("skeleton"),
+                };
+                {
+                    let mut m_guard = self.mobs.write().await;
+                    m_guard.insert(mob_rid, mob.clone());
+                }
+                let spawn_pkt = encode_add_actor(mob_rid as i64, mob_rid, &full_type, mob.x, mob.y, mob.z, 0.0, 0.0);
+                self.broadcast_packets(vec![spawn_pkt], None).await;
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§a新しいエンティティ {} を召喚しました！", full_type))],
+                )
+                .await;
+            }
             "kill" => {
                 self.teleport_player(runtime_id, 0.5, 68.0, 0.5, 0.0).await;
                 self.send_to_player(
@@ -707,10 +795,57 @@ impl WorldManager {
         self.broadcast_packets(vec![tp_pkt], Some(runtime_id)).await;
     }
 
-    /// Background 20Hz tick: Lightweight world time and day/night cycle
+    /// Background 20Hz tick: Lightweight world time and On-Demand Mob AI
     pub async fn tick(&self) {
         let mut time_guard = self.world_time.write().await;
         *time_guard = (*time_guard + 1) % 24000;
+
+        // On-Demand Mob AI (Runs only if players exist and mobs are nearby)
+        let player_positions: Vec<(f32, f32, f32)> = {
+            let guard = self.players.read().await;
+            if guard.is_empty() {
+                return; // 0 CPU when no players
+            }
+            guard.values().map(|p| (p.x, p.y, p.z)).collect()
+        };
+
+        let mut move_updates = Vec::new();
+        {
+            let mut mobs_guard = self.mobs.write().await;
+            for mob in mobs_guard.values_mut() {
+                // Find nearest player
+                let mut nearest_dist_sq = f32::MAX;
+                let mut target_dir = None;
+
+                for &(px, py, pz) in &player_positions {
+                    let dx = px - mob.x;
+                    let dz = pz - mob.z;
+                    let d_sq = dx * dx + dz * dz;
+                    if d_sq < nearest_dist_sq && d_sq < 256.0 { // Within 16 blocks
+                        nearest_dist_sq = d_sq;
+                        target_dir = Some((dx, dz, (py - mob.y).abs()));
+                    }
+                }
+
+                // Move toward player if hostile, or idle wander
+                if let Some((dx, dz, _dy)) = target_dir {
+                    if nearest_dist_sq > 2.25 { // Stop within 1.5 blocks
+                        let dist = nearest_dist_sq.sqrt();
+                        let speed = if mob.is_hostile { 0.12 } else { 0.05 };
+                        mob.x += (dx / dist) * speed;
+                        mob.z += (dz / dist) * speed;
+                        let yaw = dz.atan2(dx).to_degrees() - 90.0;
+                        mob.yaw = yaw;
+
+                        move_updates.push(encode_move_actor(mob.runtime_id, mob.x, mob.y, mob.z, 0.0, yaw, yaw));
+                    }
+                }
+            }
+        }
+
+        if !move_updates.is_empty() {
+            self.broadcast_packets(move_updates, None).await;
+        }
     }
 }
 

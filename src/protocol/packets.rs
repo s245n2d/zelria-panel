@@ -28,6 +28,7 @@ pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_TEXT: u16 = 9;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
+pub const ID_ADD_ACTOR: u16 = 13;
 pub const ID_REMOVE_ACTOR: u16 = 14;
 pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_UPDATE_BLOCK: u16 = 21;
@@ -1072,11 +1073,50 @@ pub fn encode_add_player(
     (ID_ADD_PLAYER, buf)
 }
 
+/// Encodes `CAddActor` (`13`) to spawn mobs (Zombie, Cow, Pig, Sheep, Skeleton, etc.) client-side.
+pub fn encode_add_actor(
+    unique_id: i64,
+    runtime_id: u64,
+    entity_type: &str,
+    x: f32,
+    y: f32,
+    z: f32,
+    yaw: f32,
+    head_yaw: f32,
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(128);
+    write_var_long(&mut buf, unique_id);
+    write_var_ulong(&mut buf, runtime_id);
+    write_string(&mut buf, entity_type); // e.g. "minecraft:zombie", "minecraft:cow"
+    write_vec3(&mut buf, x, y, z);
+    write_vec3(&mut buf, 0.0, 0.0, 0.0); // velocity
+    buf.extend_from_slice(&0.0f32.to_le_bytes()); // pitch
+    buf.extend_from_slice(&yaw.to_le_bytes()); // yaw
+    buf.extend_from_slice(&head_yaw.to_le_bytes()); // head_yaw
+    buf.extend_from_slice(&head_yaw.to_le_bytes()); // body_yaw
+    write_var_uint(&mut buf, 0); // attributes len = 0
+    write_actor_metadata_and_props(&mut buf, None);
+    write_var_uint(&mut buf, 0); // actor_links len = 0
+    (ID_ADD_ACTOR, buf)
+}
+
 /// Encodes `CRemoveActor` (`14`).
 pub fn encode_remove_actor(entity_unique_id: i64) -> (u16, Vec<u8>) {
     let mut buf = Vec::with_capacity(10);
     write_var_long(&mut buf, entity_unique_id);
     (ID_REMOVE_ACTOR, buf)
+}
+
+/// Encodes `CMoveActorAbsolute` (`18`) to update mob movements.
+pub fn encode_move_actor(runtime_id: u64, x: f32, y: f32, z: f32, pitch: f32, yaw: f32, head_yaw: f32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    write_var_ulong(&mut buf, runtime_id);
+    buf.push(0); // flags: on_ground = false
+    write_vec3(&mut buf, x, y, z);
+    buf.push((pitch / 360.0 * 256.0) as u8);
+    buf.push((yaw / 360.0 * 256.0) as u8);
+    buf.push((head_yaw / 360.0 * 256.0) as u8);
+    (18, buf) // ID_MOVE_ACTOR_ABSOLUTE = 18
 }
 
 /// Encodes `CMovePlayer` (`19`). Note: `eye_y` is `feet_y + 1.62`.
