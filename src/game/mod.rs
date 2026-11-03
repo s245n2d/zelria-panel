@@ -56,6 +56,8 @@ pub struct WorldManager {
     custom_blocks: RwLock<HashMap<(i32, i32, i32), u32>>,
     mobs: RwLock<HashMap<u64, ActiveMob>>,
     world_time: RwLock<i64>,
+    custom_recipes: RwLock<Vec<CustomRecipe>>,
+    unlocked_advancements: RwLock<HashMap<u64, Vec<String>>>,
 }
 
 impl Default for WorldManager {
@@ -72,6 +74,25 @@ impl WorldManager {
             custom_blocks: RwLock::new(HashMap::new()),
             mobs: RwLock::new(HashMap::new()),
             world_time: RwLock::new(6000), // Day time
+            custom_recipes: RwLock::new(vec![
+                CustomRecipe {
+                    recipe_id: "zelria:recipe_emerald_sword".to_string(),
+                    input_item_id: 388, // Emerald
+                    input_count: 2,
+                    output_item_id: 276, // Diamond Sword
+                    output_count: 1,
+                    crafting_block: "crafting_table".to_string(),
+                },
+                CustomRecipe {
+                    recipe_id: "zelria:recipe_dirt_to_diamond".to_string(),
+                    input_item_id: 3, // Dirt
+                    input_count: 9,
+                    output_item_id: 264, // Diamond
+                    output_count: 1,
+                    crafting_block: "crafting_table".to_string(),
+                },
+            ]),
+            unlocked_advancements: RwLock::new(HashMap::new()),
         }
     }
 
@@ -94,6 +115,12 @@ impl WorldManager {
         }
         if !block_pkts.is_empty() {
             let _ = player.tx.send(block_pkts);
+        }
+
+        // Send current custom recipes to player
+        {
+            let recipes = self.custom_recipes.read().await;
+            let _ = player.tx.send(vec![encode_crafting_data_custom(&recipes)]);
         }
 
         // 2. Synchronize with existing online players
@@ -330,7 +357,7 @@ impl WorldManager {
         }
         // 3. Redstone power transmission (Wire, Torches, Lever, Repeater)
         else if block_id == BLOCK_REDSTONE_TORCH || block_id == BLOCK_LEVER || block_id == BLOCK_REDSTONE_WIRE || block_id == BLOCK_REPEATER {
-            let mut cblocks = self.custom_blocks.write().await;
+            let cblocks = self.custom_blocks.write().await;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (nx, ny, nz) = (bx + dx, by, bz + dz);
                 // Propagate power to adjacent unlit redstone components
@@ -377,7 +404,7 @@ impl WorldManager {
                 let mut exec_target_id = runtime_id;
                 let mut exec_target_name = player_name.to_string();
 
-                let mut sub_tokens: Vec<&str> = parts.collect();
+                let sub_tokens: Vec<&str> = parts.collect();
                 let mut idx = 0;
                 let mut run_start = None;
 
@@ -755,11 +782,101 @@ impl WorldManager {
                 )
                 .await;
             }
+            "advancement" => {
+                let action = parts.next().unwrap_or("grant").to_ascii_lowercase();
+                let target = parts.next().unwrap_or(player_name);
+                let adv_id = parts.next().unwrap_or("minecraft:story/mine_stone");
+
+                if action == "grant" {
+                    // Send Achievement Unlock Toast & Level up sound & Announcement
+                    let toast_title = "§6進捗を達成！";
+                    let toast_msg = format!("§a[{}]", adv_id);
+                    
+                    let packets = vec![
+                        encode_toast_request(toast_title, &toast_msg),
+                        encode_level_sound_event("random.levelup", 0.0, 68.0, 0.0),
+                    ];
+                    self.send_to_player(runtime_id, packets).await;
+
+                    // Broadcast chat announcement like Paper/Vanilla
+                    self.broadcast_packets(vec![encode_advancement_announcement(target, adv_id)], None).await;
+
+                    // Record unlocked advancement
+                    {
+                        let mut adv_guard = self.unlocked_advancements.write().await;
+                        adv_guard
+                            .entry(runtime_id)
+                            .or_default()
+                            .push(adv_id.to_string());
+                    }
+
+                    // Automatically unlock a secret custom recipe upon advancement!
+                    let unlocked_recipe = CustomRecipe {
+                        recipe_id: format!("zelria:adv_{}", adv_id.replace(':', "_")),
+                        input_item_id: 264, // Diamond
+                        input_count: 1,
+                        output_item_id: 388, // Emerald
+                        output_count: 8,
+                        crafting_block: "crafting_table".to_string(),
+                    };
+                    {
+                        let mut r_guard = self.custom_recipes.write().await;
+                        r_guard.push(unlocked_recipe);
+                    }
+                    // Sync new crafting recipes to player
+                    let all_recipes = self.custom_recipes.read().await.clone();
+                    self.send_to_player(runtime_id, vec![encode_crafting_data_custom(&all_recipes)]).await;
+                    self.send_to_player(runtime_id, vec![encode_system_message("§e★ 実績解除の報酬として【独自レシピ】が解放されました！ (作業台を確認してください)")]).await;
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /advancement grant <プレイヤー名> <進捗ID>")],
+                    )
+                    .await;
+                }
+            }
+            "recipe" => {
+                let action = parts.next().unwrap_or("give").to_ascii_lowercase();
+                let target = parts.next().unwrap_or(player_name);
+                let rec_id = parts.next().unwrap_or("zelria:custom_recipe");
+
+                if action == "give" {
+                    let new_rec = CustomRecipe {
+                        recipe_id: rec_id.to_string(),
+                        input_item_id: 280, // Stick
+                        input_count: 1,
+                        output_item_id: 388, // Emerald
+                        output_count: 5,
+                        crafting_block: "crafting_table".to_string(),
+                    };
+                    {
+                        let mut r_guard = self.custom_recipes.write().await;
+                        r_guard.push(new_rec);
+                    }
+                    let all_recipes = self.custom_recipes.read().await.clone();
+                    self.send_to_player(runtime_id, vec![encode_crafting_data_custom(&all_recipes)]).await;
+                    self.send_to_player(
+                        runtime_id,
+                        vec![
+                            encode_toast_request("§b新レシピ獲得！", &format!("§e[{}]", rec_id)),
+                            encode_level_sound_event("random.orb", 0.0, 68.0, 0.0),
+                            encode_system_message(&format!("§a{} に独自クラフトレシピ [{}] を解放しました！", target, rec_id)),
+                        ],
+                    )
+                    .await;
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /recipe give <プレイヤー名> <レシピ名>")],
+                    )
+                    .await;
+                }
+            }
             "help" => {
                 self.send_to_player(
                     runtime_id,
                     vec![encode_system_message(
-                        "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/execute [as|at <target>] run <command...> §7- 代理コマンド実行\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
+                        "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/execute [as|at <target>] run <command...> §7- 代理コマンド実行\n§e/advancement grant <target> <id> §7- 進捗/実績解除 & レシピ解放\n§e/recipe give <target> <id> §7- 独自レシピの付与\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
                     )],
                 )
                 .await;

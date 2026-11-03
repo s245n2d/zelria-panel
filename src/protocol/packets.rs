@@ -67,6 +67,7 @@ pub const ID_PACKET_VIOLATION_WARNING: u16 = 156;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_REQUEST_NETWORK_SETTINGS: u16 = 193;
+pub const ID_TOAST_REQUEST: u16 = 186;
 pub const ID_CAMERA_INSTRUCTION: u16 = 300;
 pub const ID_CLIENTBOUND_CLOSE_FORM: u16 = 310;
 pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
@@ -822,23 +823,63 @@ pub fn encode_creative_content() -> (u16, Vec<u8>) {
     (ID_CREATIVE_CONTENT, buf)
 }
 
-pub fn encode_crafting_data() -> (u16, Vec<u8>) {
-    let mut buf = Vec::with_capacity(128);
-    // Number of crafting recipes: send 4 core recipes (Wood -> Planks, Planks -> Crafting Table, Planks -> Sticks, Cobble -> Furnace)
-    write_var_uint(&mut buf, 4);
+#[derive(Debug, Clone)]
+pub struct CustomRecipe {
+    pub recipe_id: String,
+    pub input_item_id: i16,
+    pub input_count: u16,
+    pub output_item_id: i16,
+    pub output_count: u16,
+    pub crafting_block: String, // e.g. "crafting_table"
+}
 
-    // Recipe 1: Shaped / Shapeless Crafting
-    for recipe_id in ["recipe.zelria.planks", "recipe.zelria.workbench", "recipe.zelria.sticks", "recipe.zelria.furnace"] {
+/// Encodes `CraftingDataPacket` (`52`) supporting custom recipes and vanilla crafting.
+pub fn encode_crafting_data() -> (u16, Vec<u8>) {
+    encode_crafting_data_custom(&[])
+}
+
+/// Encodes `CraftingDataPacket` (`52`) with custom dynamic recipes added.
+pub fn encode_crafting_data_custom(extra_recipes: &[CustomRecipe]) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(256 + extra_recipes.len() * 64);
+    
+    // Core built-in recipes
+    let default_recipes = [
+        ("recipe.zelria.planks", 17i16, 1u16, 5i16, 4u16),     // Oak Wood -> 4 Planks
+        ("recipe.zelria.workbench", 5i16, 4u16, 58i16, 1u16),  // 4 Planks -> Crafting Table
+        ("recipe.zelria.sticks", 5i16, 2u16, 280i16, 4u16),    // 2 Planks -> 4 Sticks
+        ("recipe.zelria.furnace", 4i16, 8u16, 61i16, 1u16),    // 8 Cobblestone -> 1 Furnace
+    ];
+
+    let total_recipes = default_recipes.len() + extra_recipes.len();
+    write_var_uint(&mut buf, total_recipes as u32);
+
+    let mut net_id = 1u32;
+    for (rec_id, in_id, in_cnt, out_id, out_cnt) in default_recipes {
         buf.push(0); // recipe_type: Shapeless = 0
-        write_string(&mut buf, recipe_id);
+        write_string(&mut buf, rec_id);
         write_var_uint(&mut buf, 1); // inputs count = 1
-        write_network_item_stack_descriptor(&mut buf, 17, 1, 0); // Oak Wood
+        write_network_item_stack_descriptor(&mut buf, in_id, in_cnt, 0);
         write_var_uint(&mut buf, 1); // outputs count = 1
-        write_network_item_stack_descriptor(&mut buf, 5, 4, 0); // 4 Planks
+        write_network_item_stack_descriptor(&mut buf, out_id, out_cnt, 0);
         buf.extend_from_slice(&Uuid::new_v4().as_bytes()[..16]);
         write_string(&mut buf, "crafting_table");
-        write_var_int(&mut buf, 0);
-        write_var_uint(&mut buf, 1);
+        write_var_int(&mut buf, 0); // priority = 0
+        write_var_uint(&mut buf, net_id);
+        net_id += 1;
+    }
+
+    for rec in extra_recipes {
+        buf.push(0); // recipe_type: Shapeless = 0
+        write_string(&mut buf, &rec.recipe_id);
+        write_var_uint(&mut buf, 1); // inputs count = 1
+        write_network_item_stack_descriptor(&mut buf, rec.input_item_id, rec.input_count, 0);
+        write_var_uint(&mut buf, 1); // outputs count = 1
+        write_network_item_stack_descriptor(&mut buf, rec.output_item_id, rec.output_count, 0);
+        buf.extend_from_slice(&Uuid::new_v4().as_bytes()[..16]);
+        write_string(&mut buf, &rec.crafting_block);
+        write_var_int(&mut buf, 0); // priority = 0
+        write_var_uint(&mut buf, net_id);
+        net_id += 1;
     }
 
     // Potion recipes, potion container change recipes, material reducers
@@ -1424,4 +1465,26 @@ pub fn encode_set_scoreboard_lines(
         write_string(&mut buf, text);
     }
     (ID_SET_SCORE, buf)
+}
+
+/// Encodes `CToastRequest` (`186`) to display Bedrock achievement/advancement unlock toast popup at the top of the screen.
+pub fn encode_toast_request(title: &str, message: &str) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32 + title.len() + message.len());
+    write_string(&mut buf, title);
+    write_string(&mut buf, message);
+    (ID_TOAST_REQUEST, buf)
+}
+
+/// Encodes announcement text with advancement unlock formatting (Paper/Java Advancement style).
+pub fn encode_advancement_announcement(player_name: &str, advancement_name: &str) -> (u16, Vec<u8>) {
+    let msg = format!("§e{} は進捗 §a[{}] §eを達成しました！", player_name, advancement_name);
+    let mut buf = Vec::with_capacity(32 + msg.len());
+    buf.push(0);
+    buf.push(0);
+    buf.push(8); // TextPacketType::Announcement = 8
+    write_string(&mut buf, &msg);
+    write_string(&mut buf, "");
+    write_string(&mut buf, "");
+    buf.push(0);
+    (ID_TEXT, buf)
 }
