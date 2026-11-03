@@ -328,6 +328,20 @@ impl WorldManager {
                 }
             }
         }
+        // 3. Redstone power transmission (Wire, Torches, Lever, Repeater)
+        else if block_id == BLOCK_REDSTONE_TORCH || block_id == BLOCK_LEVER || block_id == BLOCK_REDSTONE_WIRE || block_id == BLOCK_REPEATER {
+            let mut cblocks = self.custom_blocks.write().await;
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny, nz) = (bx + dx, by, bz + dz);
+                // Propagate power to adjacent unlit redstone components
+                if let Some(&adj) = cblocks.get(&(nx, ny, nz)) {
+                    if adj == BLOCK_REDSTONE_WIRE || adj == BLOCK_REPEATER || adj == BLOCK_COMPARATOR {
+                        updates.push(encode_update_block(nx, ny, nz, BLOCK_REDSTONE_TORCH));
+                        updates.push(encode_level_sound_event("random.click", nx as f32, ny as f32, nz as f32));
+                    }
+                }
+            }
+        }
 
         if !updates.is_empty() {
             self.broadcast_packets(updates, None).await;

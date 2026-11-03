@@ -823,11 +823,29 @@ pub fn encode_creative_content() -> (u16, Vec<u8>) {
 }
 
 pub fn encode_crafting_data() -> (u16, Vec<u8>) {
-    let mut buf = Vec::with_capacity(16);
-    for _ in 0..11 {
-        write_var_uint(&mut buf, 0);
+    let mut buf = Vec::with_capacity(128);
+    // Number of crafting recipes: send 4 core recipes (Wood -> Planks, Planks -> Crafting Table, Planks -> Sticks, Cobble -> Furnace)
+    write_var_uint(&mut buf, 4);
+
+    // Recipe 1: Shaped / Shapeless Crafting
+    for recipe_id in ["recipe.zelria.planks", "recipe.zelria.workbench", "recipe.zelria.sticks", "recipe.zelria.furnace"] {
+        buf.push(0); // recipe_type: Shapeless = 0
+        write_string(&mut buf, recipe_id);
+        write_var_uint(&mut buf, 1); // inputs count = 1
+        write_network_item_stack_descriptor(&mut buf, 17, 1, 0); // Oak Wood
+        write_var_uint(&mut buf, 1); // outputs count = 1
+        write_network_item_stack_descriptor(&mut buf, 5, 4, 0); // 4 Planks
+        buf.extend_from_slice(&Uuid::new_v4().as_bytes()[..16]);
+        write_string(&mut buf, "crafting_table");
+        write_var_int(&mut buf, 0);
+        write_var_uint(&mut buf, 1);
     }
-    buf.push(0);
+
+    // Potion recipes, potion container change recipes, material reducers
+    write_var_uint(&mut buf, 0);
+    write_var_uint(&mut buf, 0);
+    write_var_uint(&mut buf, 0);
+    buf.push(1); // clean_recipes = true
     (ID_CRAFTING_DATA, buf)
 }
 

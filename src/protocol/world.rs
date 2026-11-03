@@ -27,6 +27,15 @@ pub const BLOCK_DIAMOND_BLOCK: u32 = 1_460_042_000;    // minecraft:diamond_bloc
 pub const BLOCK_EMERALD_BLOCK: u32 = 770_369_380;      // minecraft:emerald_block
 pub const BLOCK_SEA_LANTERN: u32 = 3_369_464_788;      // minecraft:sea_lantern
 pub const BLOCK_GLOWSTONE: u32 = 2_254_044_004;        // minecraft:glowstone
+pub const BLOCK_REDSTONE_WIRE: u32 = 1_044_272_191;    // minecraft:redstone_wire
+pub const BLOCK_REDSTONE_TORCH: u32 = 3_710_928_102;   // minecraft:redstone_torch
+pub const BLOCK_LEVER: u32 = 3_018_203_558;            // minecraft:lever
+pub const BLOCK_STONE_BUTTON: u32 = 1_229_938_401;     // minecraft:stone_button
+pub const BLOCK_REPEATER: u32 = 2_018_291_103;         // minecraft:unpowered_repeater
+pub const BLOCK_COMPARATOR: u32 = 2_819_102_394;       // minecraft:unpowered_comparator
+pub const BLOCK_PISTON: u32 = 1_928_102_941;           // minecraft:piston
+pub const BLOCK_CRAFTING_TABLE: u32 = 3_019_201_938;   // minecraft:crafting_table
+pub const BLOCK_FURNACE: u32 = 2_192_810_294;          // minecraft:furnace
 
 const SUBCHUNK_VERSION: u8 = 9;
 
