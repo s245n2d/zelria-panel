@@ -24,7 +24,7 @@ use tracing::{debug, info, trace, warn};
 use webrtc::peer_connection::RTCIceCandidateInit;
 
 use crate::config::ServerConfig;
-use crate::game::{ActiveGameMode, ConnectedPlayer, WorldManager};
+use crate::game::{ConnectedPlayer, GameMode, WorldManager};
 use crate::nethernet::ice_router::{IceRouter, IceSocket};
 use crate::nethernet::identity::create_identity_key;
 use crate::nethernet::peer::{NetherNetState, negotiate, negotiate_direct};
@@ -32,7 +32,7 @@ use crate::nethernet::session::{IncomingSession, NetherNetSession};
 use crate::protocol::{
     decode_batch, encode_batch,
     packets::*,
-    world::{GameWorld, encode_lobby_chunk},
+    world::encode_world_chunk,
 };
 use uuid::Uuid;
 
@@ -577,17 +577,17 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                         for cx in -radius..=radius {
                             let mut row_packets = Vec::with_capacity((radius * 2 + 1) as usize);
                             for cz in -radius..=radius {
-                                row_packets.push(encode_lobby_chunk(cx, cz));
+                                row_packets.push(encode_world_chunk(cx, cz));
                             }
                             if let Err(e) = send_packets(&session, &row_packets, compressed).await {
-                                warn!("[Bedrock] Failed to send lobby chunks: {}", e);
+                                warn!("[Bedrock] Failed to send world chunks: {}", e);
                                 break;
                             }
                         }
 
                         let spawn_status = encode_play_status(PLAY_STATUS_PLAYER_SPAWN);
                         let welcome_msg = encode_system_message(&format!(
-                            "§b§lZELRIA§r §8>> §aようこそ §e{}§a さん！\n§7・§eコンパスを使う§7 または §e正面のNPCをタップ§7 または §b/menu §7でミニゲーム選択UIが開きます！\n§7・北(赤): §cTNT Run §7/ 東(水): §bSpleef §7/ 西(橙): §6Sumo §7/ 南(緑): §aParkour",
+                            "§a{} がサーバーに参加しました！ §7(/gamemode, /tp, /setblock, /spawn, /help)",
                             player_name
                         ));
                         if let Err(e) =
@@ -604,25 +604,19 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             xuid: player_xuid.clone(),
                             skin: player_skin.clone(),
                             x: 0.5,
-                            y: 65.0 + 1.62,
+                            y: 68.0 + 1.62,
                             z: 0.5,
                             pitch: 0.0,
-                            yaw: 180.0,
-                            head_yaw: 180.0,
-                            sneaking: false,
-                            sprinting: false,
-                            mode: ActiveGameMode::Hub,
-                            current_world: GameWorld::Hub,
-                            in_dimension_switch: false,
-                            portal_cooldown_ticks: 20,
-                            parkour_checkpoint: 0,
-                            is_alive: true,
+                            yaw: 0.0,
+                            head_yaw: 0.0,
+                            gamemode: GameMode::Survival,
+                            is_op: true,
                             tx: tx.clone(),
                         };
                         world_mgr.register_player(connected_player).await;
 
                         info!(
-                            "[Zelria] Player '{}' (runtime_id={}) spawned in Zelria Grand Hub!",
+                            "[Zelria] Player '{}' (runtime_id={}) spawned in Overworld!",
                             player_name, runtime_id
                         );
                     }
@@ -661,20 +655,8 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                         world_mgr.handle_player_input(runtime_id, input_tick).await;
                     }
                 }
-                ID_MODAL_FORM_RESPONSE => {
-                    if let Some((form_id, Some(button_idx))) = parse_modal_form_response(&payload) {
-                        info!(
-                            "[Zelria UI] Player '{}' selected button {} on form {}",
-                            player_name, button_idx, form_id
-                        );
-                        world_mgr
-                            .handle_form_response(runtime_id, form_id, button_idx)
-                            .await;
-                    }
-                }
                 ID_INTERACT => {
                     if let Some((action, target_id)) = parse_interact(&payload) {
-                        // Action 5 = NpcOpen, Action 6 = OpenInventory, Action 4 = InteractUpdate
                         if matches!(action, 4 | 5 | 6) {
                             world_mgr
                                 .handle_entity_interaction(runtime_id, target_id, false)
@@ -685,8 +667,8 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 ID_INVENTORY_TRANSACTION => {
                     if let Some(tx_data) = parse_inventory_transaction(&payload) {
                         match tx_data {
-                            ParsedInventoryTransaction::UseItem { block_pos: _ } => {
-                                world_mgr.open_game_selector(runtime_id).await;
+                            ParsedInventoryTransaction::UseItem { block_pos } => {
+                                world_mgr.handle_block_placement(runtime_id, block_pos).await;
                             }
                             ParsedInventoryTransaction::UseItemOnEntity {
                                 target_runtime_id,
@@ -706,12 +688,12 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 ID_PLAYER_ACTION => {
                     if let Some((action, (bx, by, bz))) = parse_player_action(&payload) {
                         // StartDestroyBlock(0) or CreativeDestroyBlock(14) or PredictDestroyBlock(26)
-                        if matches!(action, 0 | 14 | 18 | 26 | 27) && by == 100 {
+                        if matches!(action, 0 | 14 | 18 | 26 | 27) {
                             let fake_tick = PlayerInputTick {
                                 pitch: 0.0,
                                 yaw: 0.0,
                                 x: bx as f32,
-                                y: 101.62,
+                                y: (by as f32) + 1.62,
                                 z: bz as f32,
                                 head_yaw: 0.0,
                                 start_using_item: false,

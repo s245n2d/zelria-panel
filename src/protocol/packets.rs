@@ -714,10 +714,10 @@ pub fn encode_start_game(
 
     write_var_long(&mut buf, runtime_id as i64);
     write_var_ulong(&mut buf, runtime_id);
-    write_var_int(&mut buf, 2); // Adventure (2)
+    write_var_int(&mut buf, 0); // Player GameMode: Survival (0)
     write_vec3(&mut buf, spawn_x, spawn_y + 1.62, spawn_z);
     buf.extend_from_slice(&0.0f32.to_le_bytes());
-    buf.extend_from_slice(&180.0f32.to_le_bytes()); // Face North towards Game Master NPC & TNT Run Portal
+    buf.extend_from_slice(&0.0f32.to_le_bytes()); // Rotation
 
     // --- LevelSettings ---
     buf.extend_from_slice(&0u64.to_le_bytes());
@@ -725,35 +725,35 @@ pub fn encode_start_game(
     write_string(&mut buf, "");
     write_var_int(&mut buf, 0); // Overworld
     write_var_int(&mut buf, 1); // Infinite
-    write_var_int(&mut buf, 2); // Adventure
+    write_var_int(&mut buf, 0); // Generator: Survival (0)
     buf.push(0);
-    write_var_int(&mut buf, 1); // Easy
-    write_block_pos(&mut buf, 0, 65, 0);
-    buf.push(1);
-    write_var_int(&mut buf, 0);
-    buf.push(0);
-    buf.push(0);
-    buf.push(0);
-    write_var_int(&mut buf, 6000);
-    write_var_uint(&mut buf, 0);
-    buf.push(0);
+    write_var_int(&mut buf, 1); // Difficulty: Easy (1)
+    write_block_pos(&mut buf, 0, 68, 0); // World Spawn
+    buf.push(1); // achievements_disabled
+    write_var_int(&mut buf, 0); // day_cycle_stop_time
+    buf.push(0); // edu_offer
+    buf.push(0); // edu_features
+    buf.push(0); // edu_product_id
+    write_var_int(&mut buf, 1000); // rain_level
+    write_var_uint(&mut buf, 0); // lightning_level
+    buf.push(0); // has_confirmed_platform_locked_content
     write_string(&mut buf, "");
     buf.extend_from_slice(&0.0f32.to_le_bytes());
     buf.extend_from_slice(&0.0f32.to_le_bytes());
-    buf.push(0);
-    buf.push(1);
-    buf.push(1);
-    write_var_int(&mut buf, 4);
-    write_var_int(&mut buf, 4);
-    buf.push(1);
-    buf.push(0);
-    write_var_uint(&mut buf, 0);
-    buf.extend_from_slice(&0u32.to_le_bytes());
-    buf.push(0);
-    buf.push(0);
-    buf.push(0);
-    buf.push(2);
-    buf.extend_from_slice(&4i32.to_le_bytes());
+    buf.push(0); // is_texturepacks_required
+    buf.push(1); // has_locked_behavior_pack
+    buf.push(1); // has_locked_resource_pack
+    write_var_int(&mut buf, 4); // broadcast_mode
+    write_var_int(&mut buf, 4); // xbl_broadcast_intent
+    buf.push(1); // has_lan_broadcast
+    buf.push(0); // has_lan_broadcast_intent
+    write_var_uint(&mut buf, 0); // operation_mode
+    buf.extend_from_slice(&0u32.to_le_bytes()); // server_auth_movement
+    buf.push(0); // is_world_template_option_locked
+    buf.push(0); // is_server_authoritative_sound
+    buf.push(0); // is_server_authoritative_block_breaking
+    buf.push(2); // chat_restriction_level
+    buf.extend_from_slice(&4i32.to_le_bytes()); // player_movement_settings
     buf.push(0);
     buf.push(0);
     buf.push(0);
@@ -767,7 +767,7 @@ pub fn encode_start_game(
     write_string(&mut buf, mc_version);
     buf.extend_from_slice(&0i32.to_le_bytes());
     buf.extend_from_slice(&0i32.to_le_bytes());
-    buf.push(1);
+    buf.push(1); // server_authoritative_inventories: true
     write_string(&mut buf, "");
     write_string(&mut buf, "");
     buf.push(0);
@@ -787,7 +787,7 @@ pub fn encode_start_game(
     write_var_int(&mut buf, 0);
     write_var_uint(&mut buf, 0);
     write_string(&mut buf, &Uuid::default().to_string());
-    buf.push(1);
+    buf.push(1); // block_network_ids_are_hashes: true
     write_string(&mut buf, "ZelriaEngine");
     buf.push(10);
     write_var_uint(&mut buf, 0);

@@ -21,13 +21,13 @@ impl Default for ServerConfig {
             bind_address: "0.0.0.0".to_string(),
             port: 19132,
             server_name: "Zelria".to_string(),
-            motd_line1: "§b§lZELRIA§r §8| §eMinigames & Party".to_string(),
-            motd_line2: "§aPowered by ZelriaEngine".to_string(),
+            motd_line1: "§b§lZelria Server§r §8| §aVanilla Bedrock".to_string(),
+            motd_line2: "§7High Performance Paper-like Engine".to_string(),
             // Matches Minecraft Bedrock 1.26.60
             protocol_version: 2225,
             minecraft_version: "1.26.60".to_string(),
             max_players: 1000,
-            default_gamemode: "Adventure".to_string(),
+            default_gamemode: "Survival".to_string(),
         }
     }
 }
