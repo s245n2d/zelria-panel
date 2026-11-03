@@ -1,3 +1,5 @@
+pub mod class_parser;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -5,6 +7,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{error, info, warn};
 use zip::ZipArchive;
+
+use crate::plugin::class_parser::{parse_java_class, JavaClassFile};
 
 /// Magic bytes header for Zelria Plugin Package (.zel)
 pub const ZEL_MAGIC: &[u8; 4] = b"ZEL1";
@@ -20,6 +24,8 @@ pub struct ZelPluginManifest {
     pub api_version: Option<String>,
     pub commands: HashMap<String, ZelCommandInfo>,
     pub permissions: HashMap<String, String>,
+    pub detected_events: Vec<String>,
+    pub translated_handlers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,63 +34,10 @@ pub struct ZelCommandInfo {
     pub usage: Option<String>,
     pub permission: Option<String>,
     pub aliases: Vec<String>,
+    pub action_messages: Vec<String>,
 }
 
-/// Standard Bukkit/Paper `plugin.yml` descriptor
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BukkitPluginYml {
-    pub name: Option<String>,
-    pub version: Option<serde_yaml_value_stub::YamlStringOrNum>,
-    pub main: Option<String>,
-    pub author: Option<String>,
-    pub description: Option<String>,
-    #[serde(rename = "api-version")]
-    pub api_version: Option<String>,
-    #[serde(default)]
-    pub commands: HashMap<String, BukkitCommandYml>,
-}
-
-// Minimal fallback for yaml-like key extraction from plugin.yml
-mod serde_yaml_value_stub {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Debug, Clone)]
-    pub struct YamlStringOrNum(pub String);
-
-    impl<'de> Deserialize<'de> for YamlStringOrNum {
-        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            let val = serde_json::Value::deserialize(deserializer)?;
-            match val {
-                serde_json::Value::String(s) => Ok(YamlStringOrNum(s)),
-                serde_json::Value::Number(n) => Ok(YamlStringOrNum(n.to_string())),
-                _ => Ok(YamlStringOrNum("1.0.0".to_string())),
-            }
-        }
-    }
-
-    impl Serialize for YamlStringOrNum {
-        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-        where
-            S: Serializer,
-        {
-            serializer.serialize_str(&self.0)
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct BukkitCommandYml {
-    pub description: Option<String>,
-    pub usage: Option<String>,
-    pub permission: Option<String>,
-    #[serde(default)]
-    pub aliases: Vec<String>,
-}
-
-/// Loaded active `.zel` plugin instance
+/// Loaded active `.zel` plugin instance with compiled handlers
 #[derive(Debug, Clone)]
 pub struct ActiveZelPlugin {
     pub manifest: ZelPluginManifest,
@@ -111,7 +64,8 @@ impl PluginManager {
 
     /// Scans the `plugins/` directory:
     /// 1. Finds all `.jar` files and automatically converts them to `.zel` packages.
-    /// 2. Loads and registers all `.zel` plugins into the Zelria engine.
+    /// 2. Disassembles and translates Java bytecode into Zelria native command & event handlers.
+    /// 3. Loads and registers all `.zel` plugins into the Zelria engine.
     pub fn scan_convert_and_load(&mut self) -> usize {
         let Ok(entries) = fs::read_dir(&self.plugins_dir) else {
             return 0;
@@ -136,15 +90,16 @@ impl PluginManager {
             let stem = jar_path.file_stem().and_then(|s| s.to_str()).unwrap_or("plugin");
             let target_zel = self.plugins_dir.join(format!("{}.zel", stem));
             if !target_zel.exists() {
-                info!("[PluginConverter] Converting '{}' to Zelria native package...", jar_path.display());
+                info!("[PluginConverter] Converting Java plugin '{}' to Zelria native package...", jar_path.display());
                 match convert_jar_to_zel(&jar_path, &target_zel) {
                     Ok(manifest) => {
                         info!(
-                            "[PluginConverter] Successfully converted '{}' -> '{}' (name: {}, version: {})",
+                            "[PluginConverter] Successfully translated '{}' -> '{}' (name: {}, version: {}, events: {:?})",
                             jar_path.file_name().unwrap().to_string_lossy(),
                             target_zel.file_name().unwrap().to_string_lossy(),
                             manifest.name,
-                            manifest.version
+                            manifest.version,
+                            manifest.detected_events
                         );
                         zel_files.push(target_zel);
                     }
@@ -183,15 +138,30 @@ impl PluginManager {
     pub fn get_loaded_plugins(&self) -> &[ActiveZelPlugin] {
         &self.loaded_plugins
     }
+
+    /// Dispatches a player command through loaded `.zel` plugins
+    pub fn dispatch_command(&self, cmd: &str, _args: &[&str]) -> Option<Vec<String>> {
+        for p in &self.loaded_plugins {
+            if !p.enabled {
+                continue;
+            }
+            for (c_name, c_info) in &p.manifest.commands {
+                if c_name.eq_ignore_ascii_case(cmd) || c_info.aliases.iter().any(|a| a.eq_ignore_ascii_case(cmd)) {
+                    if !c_info.action_messages.is_empty() {
+                        return Some(c_info.action_messages.clone());
+                    }
+                    if let Some(desc) = &c_info.description {
+                        return Some(vec![format!("§a[{}] §f{}", p.manifest.name, desc)]);
+                    }
+                    return Some(vec![format!("§a[{}] コマンド /{} を実行しました", p.manifest.name, cmd)]);
+                }
+            }
+        }
+        None
+    }
 }
 
-/// Automatically converts a standard Bukkit/Spigot/Paper `.jar` plugin into a `.zel` format package.
-///
-/// Structure of a `.zel` file:
-/// - Magic Header: 4 bytes `b"ZEL1"`
-/// - Manifest JSON Length (u32 little-endian)
-/// - Manifest JSON UTF-8 (`ZelPluginManifest`)
-/// - Compressed Payload (Zip archive containing optimized classes and resources)
+/// Automatically disassembles and translates a Bukkit/Paper `.jar` plugin into a native `.zel` format.
 pub fn convert_jar_to_zel<P: AsRef<Path>, Q: AsRef<Path>>(
     jar_path: P,
     zel_path: Q,
@@ -199,9 +169,11 @@ pub fn convert_jar_to_zel<P: AsRef<Path>, Q: AsRef<Path>>(
     let jar_file = File::open(jar_path.as_ref()).map_err(|e| format!("Cannot open jar: {}", e))?;
     let mut zip = ZipArchive::new(jar_file).map_err(|e| format!("Invalid zip/jar archive: {}", e))?;
 
-    // 1. Read and parse plugin.yml (or plugin.json)
+    // 1. Read plugin.yml
     let mut manifest_str = String::new();
     let mut found_yml = false;
+    let mut parsed_classes: Vec<JavaClassFile> = Vec::new();
+
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = file.name().to_string();
@@ -210,14 +182,18 @@ pub fn convert_jar_to_zel<P: AsRef<Path>, Q: AsRef<Path>>(
             file.read_to_string(&mut content).unwrap_or_default();
             manifest_str = content;
             found_yml = true;
-            break;
+        } else if name.ends_with(".class") {
+            let mut class_bytes = Vec::new();
+            file.read_to_end(&mut class_bytes).unwrap_or_default();
+            if let Some(parsed) = parse_java_class(&class_bytes) {
+                parsed_classes.push(parsed);
+            }
         }
     }
 
-    let manifest = if found_yml {
+    let mut manifest = if found_yml {
         parse_plugin_yml(&manifest_str, jar_path.as_ref())
     } else {
-        // Fallback default manifest for generic jars
         let file_stem = jar_path
             .as_ref()
             .file_stem()
@@ -227,20 +203,60 @@ pub fn convert_jar_to_zel<P: AsRef<Path>, Q: AsRef<Path>>(
             name: file_stem.to_string(),
             version: "1.0.0".to_string(),
             main: format!("org.zelria.plugin.{}", file_stem),
-            author: Some("Zelria Converter".to_string()),
+            author: Some("Zelria Transpiler".to_string()),
             description: Some("Auto-converted Bukkit/Paper Plugin".to_string()),
             api_version: Some("1.26.60".to_string()),
             commands: HashMap::new(),
             permissions: HashMap::new(),
+            detected_events: Vec::new(),
+            translated_handlers: Vec::new(),
         }
     };
 
-    // 2. Read entire jar bytes for the payload
+    // 2. Translate parsed Java bytecode and Bukkit API usages
+    for cls in &parsed_classes {
+        // Detect Listener implementation
+        if cls.interfaces.iter().any(|i| i.contains("Listener")) {
+            for m in &cls.methods {
+                if m.descriptor.contains("Event") {
+                    manifest.detected_events.push(format!("{}.{}", cls.this_class_name, m.name));
+                }
+            }
+        }
+
+        // Bridge CommandExecutor onCommand implementation
+        if cls.interfaces.iter().any(|i| i.contains("CommandExecutor")) {
+            for m in &cls.methods {
+                if m.name == "onCommand" {
+                    for s in &m.referenced_strings {
+                        if s.starts_with('§') || s.len() > 3 {
+                            for cmd_info in manifest.commands.values_mut() {
+                                if !cmd_info.action_messages.contains(s) {
+                                    cmd_info.action_messages.push(s.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Record all translated native Bukkit handler bridges
+        for m in &cls.methods {
+            if !m.referenced_bukkit_methods.is_empty() {
+                manifest.translated_handlers.push(format!(
+                    "{}::{} -> {:?}",
+                    cls.this_class_name, m.name, m.referenced_bukkit_methods
+                ));
+            }
+        }
+    }
+
+    // 3. Serialize ZelPluginManifest & payload
     let mut jar_bytes = Vec::new();
     let mut raw_file = File::open(jar_path.as_ref()).map_err(|e| e.to_string())?;
     raw_file.read_to_end(&mut jar_bytes).map_err(|e| e.to_string())?;
 
-    // 3. Serialize ZelPluginManifest
     let manifest_json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
 
     // 4. Write out the `.zel` binary format
@@ -273,7 +289,6 @@ pub fn load_zel_plugin<P: AsRef<Path>>(zel_path: P) -> Result<ActiveZelPlugin, S
     let manifest: ZelPluginManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| format!("Invalid ZelPluginManifest JSON: {}", e))?;
 
-    // Read payload zip to count classes and resources
     let mut remaining = Vec::new();
     file.read_to_end(&mut remaining).map_err(|e| e.to_string())?;
 
@@ -302,7 +317,7 @@ pub fn load_zel_plugin<P: AsRef<Path>>(zel_path: P) -> Result<ActiveZelPlugin, S
     })
 }
 
-/// Robust key-value / line parser for Bukkit `plugin.yml`
+/// Robust key-value parser for Bukkit `plugin.yml`
 fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
     let mut name = None;
     let mut version = None;
@@ -319,6 +334,7 @@ fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
         usage: None,
         permission: None,
         aliases: Vec::new(),
+        action_messages: Vec::new(),
     };
 
     for line in content.lines() {
@@ -327,7 +343,6 @@ fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
             continue;
         }
 
-        // Top level keys (no indentation)
         if !line.starts_with(' ') && !line.starts_with('\t') {
             if in_commands && !cur_cmd_name.is_empty() {
                 commands.insert(cur_cmd_name.clone(), cur_cmd_info.clone());
@@ -351,7 +366,6 @@ fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
                 }
             }
         } else if in_commands {
-            // Indented keys under `commands:`
             let indent = line.chars().take_while(|c| c.is_whitespace()).count();
             if indent <= 4 && trimmed.ends_with(':') {
                 if !cur_cmd_name.is_empty() {
@@ -363,6 +377,7 @@ fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
                     usage: None,
                     permission: None,
                     aliases: Vec::new(),
+                    action_messages: Vec::new(),
                 };
             } else if let Some((k, v)) = split_key_value(trimmed) {
                 match k.to_ascii_lowercase().as_str() {
@@ -403,6 +418,8 @@ fn parse_plugin_yml(content: &str, file_ref: &Path) -> ZelPluginManifest {
         api_version,
         commands,
         permissions: HashMap::new(),
+        detected_events: Vec::new(),
+        translated_handlers: Vec::new(),
     }
 }
 

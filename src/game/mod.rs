@@ -663,11 +663,21 @@ impl WorldManager {
                 .await;
             }
             _ => {
-                self.send_to_player(
-                    runtime_id,
-                    vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
-                )
-                .await;
+                // Check if any loaded .zel plugin handles this custom command!
+                let mut p_mgr = crate::plugin::PluginManager::new("plugins");
+                let _ = p_mgr.scan_convert_and_load();
+                let rest_args: Vec<&str> = parts.collect();
+                if let Some(msgs) = p_mgr.dispatch_command(&cmd, &rest_args) {
+                    for m in msgs {
+                        self.send_to_player(runtime_id, vec![encode_system_message(&m)]).await;
+                    }
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
+                    )
+                    .await;
+                }
             }
         }
     }
