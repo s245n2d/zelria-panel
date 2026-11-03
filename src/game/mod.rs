@@ -279,290 +279,13 @@ impl WorldManager {
         self.broadcast_packets(vec![encode_update_block(bx, by, bz, block_to_place)], None).await;
     }
 
-    /// Handles standard Paper/Vanilla Minecraft chat & commands (/gamemode, /tp, /setblock, /time, /spawn, /list, etc.)
-    pub async fn handle_chat_or_command(&self, runtime_id: u64, message: &str) {
+    /// Handles standard Paper/Vanilla Minecraft chat & commands (/gamemode, /tp, /setblock, /time, /spawn, /list, /execute, etc.)
+    pub async fn handle_chat_or_command(self: &Arc<Self>, runtime_id: u64, message: &str) {
         let trimmed = message.trim();
         let player_name = self.get_player_name(runtime_id).await;
 
         if let Some(cmd_line) = trimmed.strip_prefix('/') {
-            let mut parts = cmd_line.split_whitespace();
-            let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
-            match cmd.as_str() {
-                "gamemode" | "gm" => {
-                    let mode_str = parts.next().unwrap_or("").to_ascii_lowercase();
-                    let new_mode = match mode_str.as_str() {
-                        "0" | "s" | "survival" => Some(GameMode::Survival),
-                        "1" | "c" | "creative" => Some(GameMode::Creative),
-                        "2" | "a" | "adventure" => Some(GameMode::Adventure),
-                        "3" | "sp" | "spectator" => Some(GameMode::Spectator),
-                        _ => None,
-                    };
-                    if let Some(mode) = new_mode {
-                        {
-                            let mut guard = self.players.write().await;
-                            if let Some(p) = guard.get_mut(&runtime_id) {
-                                p.gamemode = mode;
-                            }
-                        }
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message(&format!(
-                                "§a自身のゲームモードを {:?} に設定しました",
-                                mode
-                            ))],
-                        )
-                        .await;
-                    } else {
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message("§c使い方: /gamemode <survival|creative|adventure|spectator>")],
-                        )
-                        .await;
-                    }
-                }
-                "gmc" => {
-                    {
-                        let mut guard = self.players.write().await;
-                        if let Some(p) = guard.get_mut(&runtime_id) {
-                            p.gamemode = GameMode::Creative;
-                        }
-                    }
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§aゲームモードを Creative に設定しました")],
-                    )
-                    .await;
-                }
-                "gms" => {
-                    {
-                        let mut guard = self.players.write().await;
-                        if let Some(p) = guard.get_mut(&runtime_id) {
-                            p.gamemode = GameMode::Survival;
-                        }
-                    }
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§aゲームモードを Survival に設定しました")],
-                    )
-                    .await;
-                }
-                "spawn" => {
-                    self.teleport_player(runtime_id, 0.5, 68.0, 0.5, 0.0).await;
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§aスポーン地点にテレポートしました")],
-                    )
-                    .await;
-                }
-                "tp" | "teleport" => {
-                    let arg1 = parts.next();
-                    let arg2 = parts.next();
-                    let arg3 = parts.next();
-
-                    if let (Some(xs), Some(ys), Some(zs)) = (arg1, arg2, arg3) {
-                        if let (Ok(x), Ok(y), Ok(z)) = (xs.parse::<f32>(), ys.parse::<f32>(), zs.parse::<f32>()) {
-                            self.teleport_player(runtime_id, x, y, z, 0.0).await;
-                            self.send_to_player(
-                                runtime_id,
-                                vec![encode_system_message(&format!("§a({}, {}, {}) にテレポートしました", x, y, z))],
-                            )
-                            .await;
-                            return;
-                        }
-                    }
-
-                    // /tp <player>
-                    if let Some(target_name) = arg1 {
-                        let target_pos = {
-                            let guard = self.players.read().await;
-                            guard
-                                .values()
-                                .find(|p| p.name.eq_ignore_ascii_case(target_name))
-                                .map(|p| (p.x, p.y - 1.62, p.z, p.yaw))
-                        };
-                        if let Some((tx, ty, tz, tyaw)) = target_pos {
-                            self.teleport_player(runtime_id, tx, ty, tz, tyaw).await;
-                            self.send_to_player(
-                                runtime_id,
-                                vec![encode_system_message(&format!("§a{} にテレポートしました", target_name))],
-                            )
-                            .await;
-                        } else {
-                            self.send_to_player(
-                                runtime_id,
-                                vec![encode_system_message(&format!("§cプレイヤー '{}' が見つかりません", target_name))],
-                            )
-                            .await;
-                        }
-                    } else {
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message("§c使い方: /tp <x> <y> <z> または /tp <プレイヤー名>")],
-                        )
-                        .await;
-                    }
-                }
-                "say" => {
-                    let say_msg = parts.collect::<Vec<&str>>().join(" ");
-                    if !say_msg.is_empty() {
-                        let broadcast_msg = format!("§d[Server:{}] {}", player_name, say_msg);
-                        self.broadcast_packets(vec![encode_system_message(&broadcast_msg)], None).await;
-                    }
-                }
-                "kill" => {
-                    self.teleport_player(runtime_id, 0.5, 68.0, 0.5, 0.0).await;
-                    self.send_to_player(
-                        runtime_id,
-                        vec![
-                            encode_system_message(&format!("§e{} が倒れました", player_name)),
-                            encode_level_sound_event("game.player.die", 0.0, 68.0, 0.0),
-                        ],
-                    )
-                    .await;
-                }
-                "clear" => {
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(&format!("§a{} のインベントリをクリアしました", player_name))],
-                    )
-                    .await;
-                }
-                "give" => {
-                    let item_name = parts.next().unwrap_or("item");
-                    let count = parts.next().unwrap_or("1");
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(&format!("§a{} に {} 個の [{}] を与えました", player_name, count, item_name))],
-                    )
-                    .await;
-                }
-                "setblock" => {
-                    let (Some(xs), Some(ys), Some(zs), Some(bname)) =
-                        (parts.next(), parts.next(), parts.next(), parts.next())
-                    else {
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message("§c使い方: /setblock <x> <y> <z> <block_name>")],
-                        )
-                        .await;
-                        return;
-                    };
-                    if let (Ok(x), Ok(y), Ok(z)) = (xs.parse::<i32>(), ys.parse::<i32>(), zs.parse::<i32>()) {
-                        if let Some(block_id) = block_name_to_id(bname) {
-                            {
-                                let mut cblocks = self.custom_blocks.write().await;
-                                cblocks.insert((x, y, z), block_id);
-                            }
-                            self.broadcast_packets(vec![encode_update_block(x, y, z, block_id)], None).await;
-                            self.send_to_player(
-                                runtime_id,
-                                vec![encode_system_message(&format!("§a({}, {}, {}) に {} を設置しました", x, y, z, bname))],
-                            )
-                            .await;
-                        } else {
-                            self.send_to_player(
-                                runtime_id,
-                                vec![encode_system_message(&format!("§c不明なブロックです: {}", bname))],
-                            )
-                            .await;
-                        }
-                    }
-                }
-                "time" => {
-                    let action = parts.next().unwrap_or("").to_ascii_lowercase();
-                    if action == "set" {
-                        let val = parts.next().unwrap_or("day").to_ascii_lowercase();
-                        let target_time = match val.as_str() {
-                            "day" => 1000,
-                            "noon" => 6000,
-                            "sunset" => 12000,
-                            "night" => 13000,
-                            "midnight" => 18000,
-                            other => other.parse::<i64>().unwrap_or(6000),
-                        };
-                        *self.world_time.write().await = target_time;
-                        self.broadcast_packets(
-                            vec![encode_system_message(&format!("§e時間を {} に変更しました", target_time))],
-                            None,
-                        )
-                        .await;
-                    } else if action == "query" {
-                        let cur = *self.world_time.read().await;
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message(&format!("§e現在のワールド時間は {} です", cur))],
-                        )
-                        .await;
-                    } else {
-                        self.send_to_player(
-                            runtime_id,
-                            vec![encode_system_message("§c使い方: /time <set|query> <day|noon|night|数値>")],
-                        )
-                        .await;
-                    }
-                }
-                "weather" => {
-                    let w_type = parts.next().unwrap_or("clear").to_ascii_lowercase();
-                    self.broadcast_packets(
-                        vec![encode_system_message(&format!("§a天気を {} に変更しました", w_type))],
-                        None,
-                    )
-                    .await;
-                }
-                "list" => {
-                    let guard = self.players.read().await;
-                    let count = guard.len();
-                    let names: Vec<String> = guard.values().map(|p| p.name.clone()).collect();
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(&format!(
-                            "§a現在 §e{}§a 名のプレイヤーが参加中: §f{}",
-                            count,
-                            names.join("§7, §f")
-                        ))],
-                    )
-                    .await;
-                }
-                "op" => {
-                    let target = parts.next().unwrap_or(&player_name);
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(&format!("§a{} をサーバーオペレーターに設定しました", target))],
-                    )
-                    .await;
-                }
-                "deop" => {
-                    let target = parts.next().unwrap_or(&player_name);
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(&format!("§e{} のオペレーター権限を剥奪しました", target))],
-                    )
-                    .await;
-                }
-                "ping" => {
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§aPong! (Server Response: <1ms)")],
-                    )
-                    .await;
-                }
-                "help" => {
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message(
-                            "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
-                        )],
-                    )
-                    .await;
-                }
-                _ => {
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
-                    )
-                    .await;
-                }
-            }
+            self.execute_command(runtime_id, &player_name, cmd_line).await;
             return;
         }
 
@@ -570,6 +293,367 @@ impl WorldManager {
         info!("[Chat] <{}> {}", player_name, trimmed);
         let chat_pkt = encode_system_message(&format!("<{}> {}", player_name, trimmed));
         self.broadcast_packets(vec![chat_pkt], None).await;
+    }
+
+    /// Recursively executes commands, supporting `/execute as/at/run`, `@a`, `@p`, `@s`, etc.
+    pub async fn execute_command(self: &Arc<Self>, runtime_id: u64, player_name: &str, cmd_line: &str) {
+        let mut parts = cmd_line.split_whitespace();
+        let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
+        match cmd.as_str() {
+            "execute" => {
+                // Vanilla /execute parser supporting:
+                // /execute as <target> run <command...>
+                // /execute at <target> run <command...>
+                // /execute run <command...>
+                let mut exec_target_id = runtime_id;
+                let mut exec_target_name = player_name.to_string();
+
+                let mut sub_tokens: Vec<&str> = parts.collect();
+                let mut idx = 0;
+                let mut run_start = None;
+
+                while idx < sub_tokens.len() {
+                    match sub_tokens[idx].to_ascii_lowercase().as_str() {
+                        "as" | "at" => {
+                            if idx + 1 < sub_tokens.len() {
+                                let target_selector = sub_tokens[idx + 1];
+                                if target_selector.eq_ignore_ascii_case("@s") {
+                                    // Current executor
+                                } else if target_selector.eq_ignore_ascii_case("@p") || target_selector.eq_ignore_ascii_case("@a") {
+                                    // Nearest / all player (use executor)
+                                } else {
+                                    let guard = self.players.read().await;
+                                    if let Some(target_p) = guard.values().find(|p| p.name.eq_ignore_ascii_case(target_selector)) {
+                                        exec_target_id = target_p.runtime_id;
+                                        exec_target_name = target_p.name.clone();
+                                    }
+                                }
+                                idx += 2;
+                            } else {
+                                idx += 1;
+                            }
+                        }
+                        "run" => {
+                            run_start = Some(idx + 1);
+                            break;
+                        }
+                        _ => {
+                            idx += 1;
+                        }
+                    }
+                }
+
+                if let Some(start) = run_start {
+                    if start < sub_tokens.len() {
+                        let sub_command = sub_tokens[start..].join(" ");
+                        let this = self.clone();
+                        Box::pin(async move {
+                            this.execute_command(exec_target_id, &exec_target_name, &sub_command).await;
+                        }).await;
+                    }
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /execute [as <target>] [at <target>] run <command...>")],
+                    )
+                    .await;
+                }
+            }
+            "gamemode" | "gm" => {
+                let mode_str = parts.next().unwrap_or("").to_ascii_lowercase();
+                let target_selector = parts.next();
+
+                let new_mode = match mode_str.as_str() {
+                    "0" | "s" | "survival" => Some(GameMode::Survival),
+                    "1" | "c" | "creative" => Some(GameMode::Creative),
+                    "2" | "a" | "adventure" => Some(GameMode::Adventure),
+                    "3" | "sp" | "spectator" => Some(GameMode::Spectator),
+                    _ => None,
+                };
+                if let Some(mode) = new_mode {
+                    let mut target_ids = vec![runtime_id];
+                    if let Some(sel) = target_selector {
+                        if sel.eq_ignore_ascii_case("@a") {
+                            let guard = self.players.read().await;
+                            target_ids = guard.keys().copied().collect();
+                        } else if !sel.eq_ignore_ascii_case("@s") && !sel.eq_ignore_ascii_case("@p") {
+                            let guard = self.players.read().await;
+                            if let Some(p) = guard.values().find(|p| p.name.eq_ignore_ascii_case(sel)) {
+                                target_ids = vec![p.runtime_id];
+                            }
+                        }
+                    }
+
+                    {
+                        let mut guard = self.players.write().await;
+                        for tid in &target_ids {
+                            if let Some(p) = guard.get_mut(tid) {
+                                p.gamemode = mode;
+                            }
+                        }
+                    }
+
+                    for tid in target_ids {
+                        self.send_to_player(
+                            tid,
+                            vec![encode_system_message(&format!(
+                                "§aゲームモードを {:?} に設定しました",
+                                mode
+                            ))],
+                        )
+                        .await;
+                    }
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /gamemode <survival|creative|adventure|spectator> [プレイヤー名|@a|@s]")],
+                    )
+                    .await;
+                }
+            }
+            "gmc" => {
+                {
+                    let mut guard = self.players.write().await;
+                    if let Some(p) = guard.get_mut(&runtime_id) {
+                        p.gamemode = GameMode::Creative;
+                    }
+                }
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§aゲームモードを Creative に設定しました")],
+                )
+                .await;
+            }
+            "gms" => {
+                {
+                    let mut guard = self.players.write().await;
+                    if let Some(p) = guard.get_mut(&runtime_id) {
+                        p.gamemode = GameMode::Survival;
+                    }
+                }
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§aゲームモードを Survival に設定しました")],
+                )
+                .await;
+            }
+            "spawn" => {
+                self.teleport_player(runtime_id, 0.5, 68.0, 0.5, 0.0).await;
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§aスポーン地点にテレポートしました")],
+                )
+                .await;
+            }
+            "tp" | "teleport" => {
+                let arg1 = parts.next();
+                let arg2 = parts.next();
+                let arg3 = parts.next();
+
+                if let (Some(xs), Some(ys), Some(zs)) = (arg1, arg2, arg3) {
+                    if let (Ok(x), Ok(y), Ok(z)) = (xs.parse::<f32>(), ys.parse::<f32>(), zs.parse::<f32>()) {
+                        self.teleport_player(runtime_id, x, y, z, 0.0).await;
+                        self.send_to_player(
+                            runtime_id,
+                            vec![encode_system_message(&format!("§a({}, {}, {}) にテレポートしました", x, y, z))],
+                        )
+                        .await;
+                        return;
+                    }
+                }
+
+                // /tp <player>
+                if let Some(target_name) = arg1 {
+                    let target_pos = {
+                        let guard = self.players.read().await;
+                        guard
+                            .values()
+                            .find(|p| p.name.eq_ignore_ascii_case(target_name))
+                            .map(|p| (p.x, p.y - 1.62, p.z, p.yaw))
+                    };
+                    if let Some((tx, ty, tz, tyaw)) = target_pos {
+                        self.teleport_player(runtime_id, tx, ty, tz, tyaw).await;
+                        self.send_to_player(
+                            runtime_id,
+                            vec![encode_system_message(&format!("§a{} にテレポートしました", target_name))],
+                        )
+                        .await;
+                    } else {
+                        self.send_to_player(
+                            runtime_id,
+                            vec![encode_system_message(&format!("§cプレイヤー '{}' が見つかりません", target_name))],
+                        )
+                        .await;
+                    }
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /tp <x> <y> <z> または /tp <プレイヤー名>")],
+                    )
+                    .await;
+                }
+            }
+            "say" => {
+                let say_msg = parts.collect::<Vec<&str>>().join(" ");
+                if !say_msg.is_empty() {
+                    let broadcast_msg = format!("§d[Server:{}] {}", player_name, say_msg);
+                    self.broadcast_packets(vec![encode_system_message(&broadcast_msg)], None).await;
+                }
+            }
+            "kill" => {
+                self.teleport_player(runtime_id, 0.5, 68.0, 0.5, 0.0).await;
+                self.send_to_player(
+                    runtime_id,
+                    vec![
+                        encode_system_message(&format!("§e{} が倒れました", player_name)),
+                        encode_level_sound_event("game.player.die", 0.0, 68.0, 0.0),
+                    ],
+                )
+                .await;
+            }
+            "clear" => {
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§a{} のインベントリをクリアしました", player_name))],
+                )
+                .await;
+            }
+            "give" => {
+                let item_name = parts.next().unwrap_or("item");
+                let count = parts.next().unwrap_or("1");
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§a{} に {} 個の [{}] を与えました", player_name, count, item_name))],
+                )
+                .await;
+            }
+            "setblock" => {
+                let (Some(xs), Some(ys), Some(zs), Some(bname)) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /setblock <x> <y> <z> <block_name>")],
+                    )
+                    .await;
+                    return;
+                };
+                if let (Ok(x), Ok(y), Ok(z)) = (xs.parse::<i32>(), ys.parse::<i32>(), zs.parse::<i32>()) {
+                    if let Some(block_id) = block_name_to_id(bname) {
+                        {
+                            let mut cblocks = self.custom_blocks.write().await;
+                            cblocks.insert((x, y, z), block_id);
+                        }
+                        self.broadcast_packets(vec![encode_update_block(x, y, z, block_id)], None).await;
+                        self.send_to_player(
+                            runtime_id,
+                            vec![encode_system_message(&format!("§a({}, {}, {}) に {} を設置しました", x, y, z, bname))],
+                        )
+                        .await;
+                    } else {
+                        self.send_to_player(
+                            runtime_id,
+                            vec![encode_system_message(&format!("§c不明なブロックです: {}", bname))],
+                        )
+                        .await;
+                    }
+                }
+            }
+            "time" => {
+                let action = parts.next().unwrap_or("").to_ascii_lowercase();
+                if action == "set" {
+                    let val = parts.next().unwrap_or("day").to_ascii_lowercase();
+                    let target_time = match val.as_str() {
+                        "day" => 1000,
+                        "noon" => 6000,
+                        "sunset" => 12000,
+                        "night" => 13000,
+                        "midnight" => 18000,
+                        other => other.parse::<i64>().unwrap_or(6000),
+                    };
+                    *self.world_time.write().await = target_time;
+                    self.broadcast_packets(
+                        vec![encode_system_message(&format!("§e時間を {} に変更しました", target_time))],
+                        None,
+                    )
+                    .await;
+                } else if action == "query" {
+                    let cur = *self.world_time.read().await;
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message(&format!("§e現在のワールド時間は {} です", cur))],
+                    )
+                    .await;
+                } else {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c使い方: /time <set|query> <day|noon|night|数値>")],
+                    )
+                    .await;
+                }
+            }
+            "weather" => {
+                let w_type = parts.next().unwrap_or("clear").to_ascii_lowercase();
+                self.broadcast_packets(
+                    vec![encode_system_message(&format!("§a天気を {} に変更しました", w_type))],
+                    None,
+                )
+                .await;
+            }
+            "list" => {
+                let guard = self.players.read().await;
+                let count = guard.len();
+                let names: Vec<String> = guard.values().map(|p| p.name.clone()).collect();
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!(
+                        "§a現在 §e{}§a 名のプレイヤーが参加中: §f{}",
+                        count,
+                        names.join("§7, §f")
+                    ))],
+                )
+                .await;
+            }
+            "op" => {
+                let target = parts.next().unwrap_or(player_name);
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§a{} をサーバーオペレーターに設定しました", target))],
+                )
+                .await;
+            }
+            "deop" => {
+                let target = parts.next().unwrap_or(player_name);
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§e{} のオペレーター権限を剥奪しました", target))],
+                )
+                .await;
+            }
+            "ping" => {
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§aPong! (Server Response: <1ms)")],
+                )
+                .await;
+            }
+            "help" => {
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(
+                        "§b=== Paper/Vanilla 互換コマンド一覧 ===\n§e/execute [as|at <target>] run <command...> §7- 代理コマンド実行\n§e/gamemode (/gmc, /gms) §7- ゲームモード変更\n§e/tp <x y z|プレイヤー> §7- テレポート\n§e/spawn §7- 初期スポーン地点へ戻る\n§e/time <set|query> §7- 時間変更/確認\n§e/weather <clear|rain> §7- 天気変更\n§e/setblock <x y z block> §7- ブロック設置\n§e/give <アイテム> [個数] §7- アイテム取得\n§e/clear §7- インベントリ消去\n§e/kill §7- リスポーン\n§e/say <メッセージ> §7- 全体アナウンス\n§e/list §7- オンラインプレイヤー一覧\n§e/ping §7- 応答速度テスト",
+                    )],
+                )
+                .await;
+            }
+            _ => {
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
+                )
+                .await;
+            }
+        }
     }
 
     pub async fn teleport_player(&self, runtime_id: u64, x: f32, y: f32, z: f32, yaw: f32) {
