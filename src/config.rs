@@ -3,6 +3,46 @@ use std::fs;
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomRecipeConfig {
+    pub recipe_id: String,
+    pub input_item_id: i16,
+    pub input_count: u16,
+    pub output_item_id: i16,
+    pub output_count: u16,
+    pub crafting_block: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureConfig {
+    #[serde(default = "default_true")]
+    pub enable_custom_recipes: bool,
+    #[serde(default = "default_true")]
+    pub enable_advancements: bool,
+    #[serde(default = "default_true")]
+    pub enable_mob_ai: bool,
+    #[serde(default = "default_true")]
+    pub enable_block_physics: bool,
+    #[serde(default = "default_true")]
+    pub enable_paper_plugins: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for FeatureConfig {
+    fn default() -> Self {
+        Self {
+            enable_custom_recipes: true,
+            enable_advancements: true,
+            enable_mob_ai: true,
+            enable_block_physics: true,
+            enable_paper_plugins: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
     pub bind_address: String,
     pub port: u16,
@@ -13,6 +53,10 @@ pub struct ServerConfig {
     pub minecraft_version: String,
     pub max_players: u32,
     pub default_gamemode: String,
+    #[serde(default)]
+    pub features: FeatureConfig,
+    #[serde(default)]
+    pub custom_recipes: Vec<CustomRecipeConfig>,
 }
 
 impl Default for ServerConfig {
@@ -28,6 +72,25 @@ impl Default for ServerConfig {
             minecraft_version: "1.26.60".to_string(),
             max_players: 1000,
             default_gamemode: "Survival".to_string(),
+            features: FeatureConfig::default(),
+            custom_recipes: vec![
+                CustomRecipeConfig {
+                    recipe_id: "zelria:recipe_emerald_sword".to_string(),
+                    input_item_id: 388, // Emerald
+                    input_count: 2,
+                    output_item_id: 276, // Diamond Sword
+                    output_count: 1,
+                    crafting_block: "crafting_table".to_string(),
+                },
+                CustomRecipeConfig {
+                    recipe_id: "zelria:recipe_dirt_to_diamond".to_string(),
+                    input_item_id: 3, // Dirt
+                    input_count: 9,
+                    output_item_id: 264, // Diamond
+                    output_count: 1,
+                    crafting_block: "crafting_table".to_string(),
+                },
+            ],
         }
     }
 }

@@ -31,12 +31,20 @@ async fn main() -> std::io::Result<()> {
     let config = ServerConfig::load_or_create("zelria.toml");
 
     // Scan, auto-convert Bukkit/Paper .jar plugins to native .zel and load
-    let mut plugin_mgr = PluginManager::new("plugins");
-    let count = plugin_mgr.scan_convert_and_load();
-    info!("[Zelria Core] Initialized {} active .zel plugins", count);
+    if config.features.enable_paper_plugins {
+        let mut plugin_mgr = PluginManager::new("plugins");
+        let count = plugin_mgr.scan_convert_and_load();
+        info!("[Zelria Core] Initialized {} active .zel plugins", count);
+    } else {
+        info!("[Zelria Core] Paper plugin system is disabled in config");
+    }
 
-    let world_mgr = Arc::new(WorldManager::new());
-    spawn_game_loop(world_mgr.clone());
+    let world_mgr = Arc::new(WorldManager::new(config.clone()));
+    if config.features.enable_mob_ai {
+        spawn_game_loop(world_mgr.clone());
+    } else {
+        info!("[Zelria Core] Mob AI game loop is disabled in config");
+    }
 
     let online_players = Arc::new(AtomicU32::new(0));
 

@@ -58,41 +58,37 @@ pub struct WorldManager {
     world_time: RwLock<i64>,
     custom_recipes: RwLock<Vec<CustomRecipe>>,
     unlocked_advancements: RwLock<HashMap<u64, Vec<String>>>,
-}
-
-impl Default for WorldManager {
-    fn default() -> Self {
-        Self::new()
-    }
+    pub config: crate::config::ServerConfig,
 }
 
 impl WorldManager {
-    pub fn new() -> Self {
+    pub fn new(config: crate::config::ServerConfig) -> Self {
+        let initial_recipes = if config.features.enable_custom_recipes {
+            config
+                .custom_recipes
+                .iter()
+                .map(|r| CustomRecipe {
+                    recipe_id: r.recipe_id.clone(),
+                    input_item_id: r.input_item_id,
+                    input_count: r.input_count,
+                    output_item_id: r.output_item_id,
+                    output_count: r.output_count,
+                    crafting_block: r.crafting_block.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         Self {
             next_runtime_id: AtomicU64::new(100),
             players: RwLock::new(HashMap::new()),
             custom_blocks: RwLock::new(HashMap::new()),
             mobs: RwLock::new(HashMap::new()),
             world_time: RwLock::new(6000), // Day time
-            custom_recipes: RwLock::new(vec![
-                CustomRecipe {
-                    recipe_id: "zelria:recipe_emerald_sword".to_string(),
-                    input_item_id: 388, // Emerald
-                    input_count: 2,
-                    output_item_id: 276, // Diamond Sword
-                    output_count: 1,
-                    crafting_block: "crafting_table".to_string(),
-                },
-                CustomRecipe {
-                    recipe_id: "zelria:recipe_dirt_to_diamond".to_string(),
-                    input_item_id: 3, // Dirt
-                    input_count: 9,
-                    output_item_id: 264, // Diamond
-                    output_count: 1,
-                    crafting_block: "crafting_table".to_string(),
-                },
-            ]),
+            custom_recipes: RwLock::new(initial_recipes),
             unlocked_advancements: RwLock::new(HashMap::new()),
+            config,
         }
     }
 
@@ -318,8 +314,10 @@ impl WorldManager {
         }
         self.broadcast_packets(vec![encode_update_block(bx, by, bz, block_to_place)], None).await;
 
-        // Reactive Block Physics: Water Flow & Gravity Check
-        self.trigger_block_physics(bx, by, bz, block_to_place).await;
+        // Reactive Block Physics (enabled only if configured in zelria.toml)
+        if self.config.features.enable_block_physics {
+            self.trigger_block_physics(bx, by, bz, block_to_place).await;
+        }
     }
 
     /// Reactive physics engine (Zero polling CPU overhead: runs only on block changes)
@@ -597,6 +595,14 @@ impl WorldManager {
                 }
             }
             "summon" => {
+                if !self.config.features.enable_mob_ai {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§cMob AI 機能は設定 (zelria.toml: enable_mob_ai = false) により無効化されています。")],
+                    )
+                    .await;
+                    return;
+                }
                 let mob_type = parts.next().unwrap_or("zombie");
                 let full_type = if mob_type.contains(':') {
                     mob_type.to_string()
@@ -760,6 +766,14 @@ impl WorldManager {
                 .await;
             }
             "plugins" | "pl" => {
+                if !self.config.features.enable_paper_plugins {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§cプラグイン機能は設定 (zelria.toml: enable_paper_plugins = false) により無効化されています。")],
+                    )
+                    .await;
+                    return;
+                }
                 let mut p_mgr = crate::plugin::PluginManager::new("plugins");
                 let count = p_mgr.scan_convert_and_load();
                 let plugins = p_mgr.get_loaded_plugins();
@@ -783,6 +797,14 @@ impl WorldManager {
                 .await;
             }
             "advancement" => {
+                if !self.config.features.enable_advancements {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c進捗/実績機能は設定 (zelria.toml: enable_advancements = false) により無効化されています。")],
+                    )
+                    .await;
+                    return;
+                }
                 let action = parts.next().unwrap_or("grant").to_ascii_lowercase();
                 let target = parts.next().unwrap_or(player_name);
                 let adv_id = parts.next().unwrap_or("minecraft:story/mine_stone");
@@ -836,6 +858,14 @@ impl WorldManager {
                 }
             }
             "recipe" => {
+                if !self.config.features.enable_custom_recipes {
+                    self.send_to_player(
+                        runtime_id,
+                        vec![encode_system_message("§c独自レシピ機能は設定 (zelria.toml: enable_custom_recipes = false) により無効化されています。")],
+                    )
+                    .await;
+                    return;
+                }
                 let action = parts.next().unwrap_or("give").to_ascii_lowercase();
                 let target = parts.next().unwrap_or(player_name);
                 let rec_id = parts.next().unwrap_or("zelria:custom_recipe");
@@ -882,21 +912,23 @@ impl WorldManager {
                 .await;
             }
             _ => {
-                // Check if any loaded .zel plugin handles this custom command!
-                let mut p_mgr = crate::plugin::PluginManager::new("plugins");
-                let _ = p_mgr.scan_convert_and_load();
-                let rest_args: Vec<&str> = parts.collect();
-                if let Some(msgs) = p_mgr.dispatch_command(&cmd, &rest_args) {
-                    for m in msgs {
-                        self.send_to_player(runtime_id, vec![encode_system_message(&m)]).await;
+                if self.config.features.enable_paper_plugins {
+                    // Check if any loaded .zel plugin handles this custom command!
+                    let mut p_mgr = crate::plugin::PluginManager::new("plugins");
+                    let _ = p_mgr.scan_convert_and_load();
+                    let rest_args: Vec<&str> = parts.collect();
+                    if let Some(msgs) = p_mgr.dispatch_command(&cmd, &rest_args) {
+                        for m in msgs {
+                            self.send_to_player(runtime_id, vec![encode_system_message(&m)]).await;
+                        }
+                        return;
                     }
-                } else {
-                    self.send_to_player(
-                        runtime_id,
-                        vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
-                    )
-                    .await;
                 }
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message("§c不明なコマンドです。§e/help §cを入力してください。")],
+                )
+                .await;
             }
         }
     }
