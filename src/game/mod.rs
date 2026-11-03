@@ -630,6 +630,22 @@ impl WorldManager {
                 )
                 .await;
             }
+            "plugins" | "pl" => {
+                let mut p_mgr = crate::plugin::PluginManager::new("plugins");
+                let count = p_mgr.scan_convert_and_load();
+                let plugins = p_mgr.get_loaded_plugins();
+                let names: Vec<String> = plugins.iter().map(|p| format!("§a{}§7(v{})", p.manifest.name, p.manifest.version)).collect();
+                let list_str = if names.is_empty() {
+                    "§7なし (plugins/ フォルダに .jar または .zel を配置してください)".to_string()
+                } else {
+                    names.join("§f, ")
+                };
+                self.send_to_player(
+                    runtime_id,
+                    vec![encode_system_message(&format!("§aプラグイン ({}) : {}", count, list_str))],
+                )
+                .await;
+            }
             "ping" => {
                 self.send_to_player(
                     runtime_id,

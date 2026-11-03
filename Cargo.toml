@@ -25,3 +25,4 @@ uuid = { version = "1.10", features = ["v3", "v4", "serde"] }
 async-trait = "0.1"
 p384 = { version = "0.13", features = ["ecdsa", "pkcs8", "arithmetic"] }
 webrtc = "0.21.1"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }

@@ -1,6 +1,7 @@
 pub mod config;
 pub mod game;
 pub mod nethernet;
+pub mod plugin;
 pub mod protocol;
 pub mod raknet;
 
@@ -11,6 +12,7 @@ use tracing_subscriber::EnvFilter;
 use crate::config::ServerConfig;
 use crate::game::{WorldManager, spawn_game_loop};
 use crate::nethernet::NetherNetDiscoveryServer;
+use crate::plugin::PluginManager;
 use crate::raknet::RakNetServer;
 
 #[tokio::main]
@@ -22,11 +24,17 @@ async fn main() -> std::io::Result<()> {
         .init();
 
     info!("==========================================");
-    info!("   ZelriaEngine v0.3.0 - Bedrock Core     ");
-    info!("   Target Network: Zelria Minigames       ");
+    info!("   ZelriaEngine v0.4.0 - Vanilla Bedrock  ");
+    info!("   Paper-compatible & Ultra Low Resource  ");
     info!("==========================================");
 
     let config = ServerConfig::load_or_create("zelria.toml");
+
+    // Scan, auto-convert Bukkit/Paper .jar plugins to native .zel and load
+    let mut plugin_mgr = PluginManager::new("plugins");
+    let count = plugin_mgr.scan_convert_and_load();
+    info!("[Zelria Core] Initialized {} active .zel plugins", count);
+
     let world_mgr = Arc::new(WorldManager::new());
     spawn_game_loop(world_mgr.clone());
 
