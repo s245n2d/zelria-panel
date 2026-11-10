@@ -38,6 +38,8 @@ pub const ID_INTERACT: u16 = 33;
 pub const ID_PLAYER_ACTION: u16 = 36;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
 pub const ID_SET_ACTOR_MOTION: u16 = 40;
+pub const ID_CONTAINER_OPEN: u16 = 46;
+pub const ID_CONTAINER_CLOSE: u16 = 47;
 pub const ID_PLAYER_HOTBAR: u16 = 48;
 pub const ID_INVENTORY_CONTENT: u16 = 49;
 pub const ID_INVENTORY_SLOT: u16 = 50;
@@ -47,6 +49,7 @@ pub const ID_CHANGE_DIMENSION: u16 = 61;
 pub const ID_PLAYER_LIST: u16 = 63;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
 pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
+pub const ID_BOSS_EVENT: u16 = 74;
 pub const ID_SHOW_CREDITS: u16 = 75;
 pub const ID_PLAY_SOUND: u16 = 86;
 pub const ID_STOP_SOUND: u16 = 87;
@@ -1030,6 +1033,69 @@ pub fn encode_system_message(message: &str) -> (u16, Vec<u8>) {
     write_string(&mut buf, "");
     buf.push(0);
     (ID_TEXT, buf)
+}
+
+/// Encodes `CContainerOpen` (`46`) for Enchantment, Brewing Stand, Anvil, Villager Trade, Chests.
+pub fn encode_container_open(
+    window_id: u8,
+    container_type: u8,
+    x: i32,
+    y: i32,
+    z: i32,
+    entity_unique_id: i64,
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    buf.push(window_id);
+    buf.push(container_type);
+    write_block_pos(&mut buf, x, y, z);
+    write_var_long(&mut buf, entity_unique_id);
+    (ID_CONTAINER_OPEN, buf)
+}
+
+/// Encodes `CContainerClose` (`47`).
+pub fn encode_container_close(window_id: u8, container_type: u8, server_side: bool) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(8);
+    buf.push(window_id);
+    buf.push(container_type);
+    buf.push(u8::from(server_side));
+    (ID_CONTAINER_CLOSE, buf)
+}
+
+/// Encodes `CBossEvent` (`74`) to render full Ender Dragon / Wither / Custom Boss Health Bars.
+pub fn encode_boss_event_show(
+    boss_unique_id: i64,
+    title: &str,
+    health_percentage: f32, // 0.0 .. 1.0
+    color: u32,             // 0=Pink, 1=Blue, 2=Red, 3=Green, 4=Yellow, 5=Purple, 7=White
+    overlay: u32,           // 0=Progress, 1=Notched6, 2=Notched10, 3=Notched12, 4=Notched20
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(64 + title.len());
+    write_var_long(&mut buf, boss_unique_id);
+    write_var_uint(&mut buf, 0); // EventType: BossEventShow = 0
+    write_string(&mut buf, title);
+    write_string(&mut buf, title); // filtered title
+    buf.extend_from_slice(&health_percentage.to_le_bytes());
+    write_var_uint(&mut buf, 0); // screen darkening = 0
+    write_var_uint(&mut buf, color);
+    write_var_uint(&mut buf, overlay);
+    (ID_BOSS_EVENT, buf)
+}
+
+/// Encodes `CBossEvent` (`74`) update health percentage.
+pub fn encode_boss_event_health(boss_unique_id: i64, health_percentage: f32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16);
+    write_var_long(&mut buf, boss_unique_id);
+    write_var_uint(&mut buf, 4); // EventType: BossEventHealthPercentage = 4
+    buf.extend_from_slice(&health_percentage.to_le_bytes());
+    (ID_BOSS_EVENT, buf)
+}
+
+/// Encodes `CBossEvent` (`74`) hide/remove boss bar.
+pub fn encode_boss_event_hide(boss_unique_id: i64) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16);
+    write_var_long(&mut buf, boss_unique_id);
+    write_var_uint(&mut buf, 2); // EventType: BossEventHide = 2
+    (ID_BOSS_EVENT, buf)
 }
 
 // --- Phase 3 Multiplayer, Inventory, Block & UI Packets ---

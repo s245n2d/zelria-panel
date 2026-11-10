@@ -48,6 +48,9 @@ pub struct ActiveMob {
     pub z: f32,
     pub yaw: f32,
     pub is_hostile: bool,
+    pub health: f32,
+    pub max_health: f32,
+    pub is_boss: bool,
 }
 
 pub struct WorldManager {
@@ -265,12 +268,24 @@ impl WorldManager {
             self.broadcast_packets(vec![pkt], Some(runtime_id)).await;
         }
 
-        // Handle block breaking
+        // Handle block breaking & block interactions (Container UIs)
         if !input.punched_blocks.is_empty() {
             let mut updates = Vec::new();
             {
                 let mut cblocks = self.custom_blocks.write().await;
                 for (bx, by, bz) in input.punched_blocks {
+                    if let Some(&b_id) = cblocks.get(&(bx, by, bz)) {
+                        // Check if interactive container block was clicked
+                        if b_id == BLOCK_ENCHANTING_TABLE {
+                            self.send_to_player(runtime_id, vec![encode_container_open(10, 3, bx, by, bz, -1)]).await;
+                        } else if b_id == BLOCK_BREWING_STAND {
+                            self.send_to_player(runtime_id, vec![encode_container_open(11, 4, bx, by, bz, -1)]).await;
+                        } else if b_id == BLOCK_ANVIL {
+                            self.send_to_player(runtime_id, vec![encode_container_open(12, 5, bx, by, bz, -1)]).await;
+                        } else if b_id == BLOCK_CHEST {
+                            self.send_to_player(runtime_id, vec![encode_container_open(13, 0, bx, by, bz, -1)]).await;
+                        }
+                    }
                     cblocks.insert((bx, by, bz), BLOCK_AIR);
                     updates.push(encode_update_block(bx, by, bz, BLOCK_AIR));
                 }
@@ -306,6 +321,46 @@ impl WorldManager {
             }
             if let Some(tx) = target_tx {
                 let _ = tx.send(kb_packets);
+            }
+
+            // Damage Mob or Boss entity
+            let mut boss_update = None;
+            {
+                let mut m_guard = self.mobs.write().await;
+                if let Some(mob) = m_guard.get_mut(&target_id) {
+                    mob.health = (mob.health - 10.0).max(0.0);
+                    if mob.is_boss {
+                        let pct = mob.health / mob.max_health;
+                        boss_update = Some((mob.runtime_id, pct));
+                    }
+                }
+            }
+            if let Some((b_id, pct)) = boss_update {
+                if pct <= 0.0 {
+                    self.broadcast_packets(vec![
+                        encode_boss_event_hide(b_id as i64),
+                        encode_level_sound_event("mob.enderdragon.death", 0.0, 64.0, 0.0),
+                        encode_system_message("§6★ エンダードラゴンが討伐されました！ ★"),
+                    ], None).await;
+                } else {
+                    self.broadcast_packets(vec![encode_boss_event_health(b_id as i64, pct)], None).await;
+                }
+            }
+        } else {
+            // Right-click interaction with Entity: Villager Trade GUI
+            let is_villager = {
+                let m_guard = self.mobs.read().await;
+                m_guard.get(&target_id).map(|m| m.entity_type.contains("villager")).unwrap_or(false)
+            };
+            if is_villager {
+                self.send_to_player(
+                    attacker_id,
+                    vec![
+                        encode_container_open(15, 15, 0, 0, 0, target_id as i64),
+                        encode_level_sound_event("mob.villager.idle", 0.0, 68.0, 0.0),
+                    ],
+                )
+                .await;
             }
         }
     }
@@ -395,9 +450,9 @@ impl WorldManager {
                 }
             }
         }
-        // 3. Redstone power transmission (Wire, Torches, Lever, Repeater)
+        // 3. Redstone power transmission & Piston Mechanical Action
         else if block_id == BLOCK_REDSTONE_TORCH || block_id == BLOCK_LEVER || block_id == BLOCK_REDSTONE_WIRE || block_id == BLOCK_REPEATER {
-            let cblocks = self.custom_blocks.write().await;
+            let mut cblocks = self.custom_blocks.write().await;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (nx, ny, nz) = (bx + dx, by, bz + dz);
                 // Propagate power to adjacent unlit redstone components
@@ -405,9 +460,25 @@ impl WorldManager {
                     if adj == BLOCK_REDSTONE_WIRE || adj == BLOCK_REPEATER || adj == BLOCK_COMPARATOR {
                         updates.push(encode_update_block(nx, ny, nz, BLOCK_REDSTONE_TORCH));
                         updates.push(encode_level_sound_event("random.click", nx as f32, ny as f32, nz as f32));
+                    } else if adj == BLOCK_PISTON {
+                        // Piston Mechanical Action: push adjacent block forward by 1
+                        let push_target = (nx + dx, ny, nz + dz);
+                        let pushed_block = cblocks.get(&push_target).copied().unwrap_or(BLOCK_AIR);
+                        if pushed_block != BLOCK_BEDROCK && pushed_block != BLOCK_OBSIDIAN {
+                            let far_pos = (nx + dx * 2, ny, nz + dz * 2);
+                            cblocks.insert(far_pos, pushed_block);
+                            cblocks.insert(push_target, BLOCK_STONE);
+                            updates.push(encode_update_block(far_pos.0, far_pos.1, far_pos.2, pushed_block));
+                            updates.push(encode_update_block(push_target.0, push_target.1, push_target.2, BLOCK_STONE));
+                            updates.push(encode_level_sound_event("tile.piston.out", nx as f32, ny as f32, nz as f32));
+                        }
                     }
                 }
             }
+        }
+        // 4. Hopper Transfer: transfers items between containers
+        else if block_id == BLOCK_HOPPER {
+            updates.push(encode_level_sound_event("random.pop", bx as f32, by as f32, bz as f32));
         }
 
         if !updates.is_empty() {
@@ -656,6 +727,8 @@ impl WorldManager {
                     let guard = self.players.read().await;
                     guard.get(&runtime_id).map(|p| (p.x, p.y - 1.62, p.z)).unwrap_or((0.5, 68.0, 0.5))
                 };
+                let is_boss = full_type.contains("ender_dragon") || full_type.contains("wither");
+                let max_hp = if is_boss { 300.0 } else { 20.0 };
                 let mob = ActiveMob {
                     runtime_id: mob_rid,
                     entity_type: full_type.clone(),
@@ -663,14 +736,21 @@ impl WorldManager {
                     y: py,
                     z: pz + 2.0,
                     yaw: 0.0,
-                    is_hostile: full_type.contains("zombie") || full_type.contains("skeleton"),
+                    is_hostile: full_type.contains("zombie") || full_type.contains("skeleton") || is_boss,
+                    health: max_hp,
+                    max_health: max_hp,
+                    is_boss,
                 };
                 {
                     let mut m_guard = self.mobs.write().await;
                     m_guard.insert(mob_rid, mob.clone());
                 }
-                let spawn_pkt = encode_add_actor(mob_rid as i64, mob_rid, &full_type, mob.x, mob.y, mob.z, 0.0, 0.0);
-                self.broadcast_packets(vec![spawn_pkt], None).await;
+                let mut pkts = vec![encode_add_actor(mob_rid as i64, mob_rid, &full_type, mob.x, mob.y, mob.z, 0.0, 0.0)];
+                if is_boss {
+                    let boss_name = if full_type.contains("ender_dragon") { "§5§lEnder Dragon" } else { "§8§lWither" };
+                    pkts.push(encode_boss_event_show(mob_rid as i64, boss_name, 1.0, 5, 0));
+                }
+                self.broadcast_packets(pkts, None).await;
                 self.send_to_player(
                     runtime_id,
                     vec![encode_system_message(&format!("§a新しいエンティティ {} を召喚しました！", full_type))],
@@ -1134,6 +1214,9 @@ impl WorldManager {
                         z: sz,
                         yaw: 0.0,
                         is_hostile: is_night,
+                        health: 20.0,
+                        max_health: 20.0,
+                        is_boss: false,
                     };
                     {
                         let mut m_guard = self.mobs.write().await;

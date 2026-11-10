@@ -42,6 +42,11 @@ pub const BLOCK_END_STONE: u32 = 2_819_301_849;        // minecraft:end_stone
 pub const BLOCK_OBSIDIAN: u32 = 3_719_201_843;         // minecraft:obsidian
 pub const BLOCK_PORTAL: u32 = 1_492_810_394;           // minecraft:portal
 pub const BLOCK_END_PORTAL: u32 = 2_194_810_293;       // minecraft:end_portal
+pub const BLOCK_ENCHANTING_TABLE: u32 = 2_718_291_038;  // minecraft:enchanting_table
+pub const BLOCK_BREWING_STAND: u32 = 1_829_301_948;     // minecraft:brewing_stand
+pub const BLOCK_ANVIL: u32 = 3_829_102_491;             // minecraft:anvil
+pub const BLOCK_HOPPER: u32 = 2_491_029_381;            // minecraft:hopper
+pub const BLOCK_CHEST: u32 = 3_192_840_192;             // minecraft:chest
 
 const SUBCHUNK_VERSION: u8 = 9;
 
@@ -83,6 +88,15 @@ pub fn block_name_to_id(name: &str) -> Option<u32> {
         "emerald" | "emerald_block" => Some(BLOCK_EMERALD_BLOCK),
         "sea_lantern" | "lantern" => Some(BLOCK_SEA_LANTERN),
         "glowstone" => Some(BLOCK_GLOWSTONE),
+        "obsidian" | "minecraft:obsidian" => Some(BLOCK_OBSIDIAN),
+        "portal" | "nether_portal" => Some(BLOCK_PORTAL),
+        "end_portal" => Some(BLOCK_END_PORTAL),
+        "enchanting_table" | "enchantment_table" => Some(BLOCK_ENCHANTING_TABLE),
+        "brewing_stand" => Some(BLOCK_BREWING_STAND),
+        "anvil" => Some(BLOCK_ANVIL),
+        "hopper" => Some(BLOCK_HOPPER),
+        "chest" => Some(BLOCK_CHEST),
+        "piston" => Some(BLOCK_PISTON),
         _ => None,
     }
 }
@@ -381,6 +395,51 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // Procedural Vanilla Structures:
+                    // 1. Village Hut (spawned around chunk coordinates % 16 == 0)
+                    if chunk_x.rem_euclid(16) == 0 && chunk_z.rem_euclid(16) == 0 && lx == 4 && lz == 4 && surface_y >= 63 {
+                        // Cobblestone foundation & Oak plank walls with Glass windows and Chest
+                        for hx in 0..5 {
+                            for hz in 0..5 {
+                                for hy in 1..=4 {
+                                    let wy = surface_y + hy;
+                                    let ly = wy - base_y;
+                                    let lxx = lx + hx;
+                                    let lzz = lz + hz;
+                                    if (0..16).contains(&lxx) && (0..16).contains(&ly) && (0..16).contains(&lzz) {
+                                        let b_id = if hy == 1 {
+                                            BLOCK_COBBLESTONE
+                                        } else if hy == 4 {
+                                            BLOCK_OAK_WOOD
+                                        } else if (hx == 0 || hx == 4 || hz == 0 || hz == 4) && hy == 2 && (hx == 2 || hz == 2) {
+                                            BLOCK_GLASS
+                                        } else if hx == 0 || hx == 4 || hz == 0 || hz == 4 {
+                                            BLOCK_OAK_PLANKS
+                                        } else if hx == 2 && hz == 2 && hy == 2 {
+                                            BLOCK_CHEST
+                                        } else {
+                                            BLOCK_AIR
+                                        };
+                                        blocks[subchunk_idx(lxx, ly, lzz)] = b_id;
+                                        has_non_air = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Desert / Stone Shrine Ruins (spawned around chunk coordinates % 12 == 6)
+                    if chunk_x.rem_euclid(12) == 6 && chunk_z.rem_euclid(12) == 6 && lx == 7 && lz == 7 && surface_y >= 63 {
+                        for py in 1..=5 {
+                            let wy = surface_y + py;
+                            let ly = wy - base_y;
+                            if (0..16).contains(&ly) {
+                                blocks[subchunk_idx(lx, ly, lz)] = BLOCK_GLOWSTONE;
+                                has_non_air = true;
                             }
                         }
                     }
