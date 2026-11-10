@@ -842,20 +842,14 @@ pub fn encode_crafting_data() -> (u16, Vec<u8>) {
 }
 
 /// Encodes `CraftingDataPacket` (`52`) with custom dynamic recipes added.
-/// Bedrock 1.26.x protocol requires empty crafting data to be passed cleanly
-/// to avoid client-side Packet Violation (ID 52 / invalid string parse error).
+/// In Bedrock 1.26.x, CraftingDataPacket serializes 11 typed recipe array lengths
+/// followed by clean_recipes bool.
 pub fn encode_crafting_data_custom(_extra_recipes: &[CustomRecipe]) -> (u16, Vec<u8>) {
-    let mut buf = Vec::with_capacity(32);
-    // Recipe count = 0
-    write_var_uint(&mut buf, 0);
-    // Potion recipes = 0
-    write_var_uint(&mut buf, 0);
-    // Potion container change recipes = 0
-    write_var_uint(&mut buf, 0);
-    // Material reducers = 0
-    write_var_uint(&mut buf, 0);
-    // clean_recipes = false
-    buf.push(0);
+    let mut buf = Vec::with_capacity(16);
+    for _ in 0..11 {
+        write_var_uint(&mut buf, 0);
+    }
+    buf.push(0); // clean_recipes: false
     (ID_CRAFTING_DATA, buf)
 }
 
