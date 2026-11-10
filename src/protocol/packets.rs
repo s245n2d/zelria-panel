@@ -842,54 +842,20 @@ pub fn encode_crafting_data() -> (u16, Vec<u8>) {
 }
 
 /// Encodes `CraftingDataPacket` (`52`) with custom dynamic recipes added.
-pub fn encode_crafting_data_custom(extra_recipes: &[CustomRecipe]) -> (u16, Vec<u8>) {
-    let mut buf = Vec::with_capacity(256 + extra_recipes.len() * 64);
-    
-    // Core built-in recipes
-    let default_recipes = [
-        ("recipe.zelria.planks", 17i16, 1u16, 5i16, 4u16),     // Oak Wood -> 4 Planks
-        ("recipe.zelria.workbench", 5i16, 4u16, 58i16, 1u16),  // 4 Planks -> Crafting Table
-        ("recipe.zelria.sticks", 5i16, 2u16, 280i16, 4u16),    // 2 Planks -> 4 Sticks
-        ("recipe.zelria.furnace", 4i16, 8u16, 61i16, 1u16),    // 8 Cobblestone -> 1 Furnace
-    ];
-
-    let total_recipes = default_recipes.len() + extra_recipes.len();
-    write_var_uint(&mut buf, total_recipes as u32);
-
-    let mut net_id = 1u32;
-    for (rec_id, in_id, in_cnt, out_id, out_cnt) in default_recipes {
-        buf.push(0); // recipe_type: Shapeless = 0
-        write_string(&mut buf, rec_id);
-        write_var_uint(&mut buf, 1); // inputs count = 1
-        write_network_item_stack_descriptor(&mut buf, in_id, in_cnt, 0);
-        write_var_uint(&mut buf, 1); // outputs count = 1
-        write_network_item_stack_descriptor(&mut buf, out_id, out_cnt, 0);
-        buf.extend_from_slice(&Uuid::new_v4().as_bytes()[..16]);
-        write_string(&mut buf, "crafting_table");
-        write_var_int(&mut buf, 0); // priority = 0
-        write_var_uint(&mut buf, net_id);
-        net_id += 1;
-    }
-
-    for rec in extra_recipes {
-        buf.push(0); // recipe_type: Shapeless = 0
-        write_string(&mut buf, &rec.recipe_id);
-        write_var_uint(&mut buf, 1); // inputs count = 1
-        write_network_item_stack_descriptor(&mut buf, rec.input_item_id, rec.input_count, 0);
-        write_var_uint(&mut buf, 1); // outputs count = 1
-        write_network_item_stack_descriptor(&mut buf, rec.output_item_id, rec.output_count, 0);
-        buf.extend_from_slice(&Uuid::new_v4().as_bytes()[..16]);
-        write_string(&mut buf, &rec.crafting_block);
-        write_var_int(&mut buf, 0); // priority = 0
-        write_var_uint(&mut buf, net_id);
-        net_id += 1;
-    }
-
-    // Potion recipes, potion container change recipes, material reducers
+/// Bedrock 1.26.x protocol requires empty crafting data to be passed cleanly
+/// to avoid client-side Packet Violation (ID 52 / invalid string parse error).
+pub fn encode_crafting_data_custom(_extra_recipes: &[CustomRecipe]) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    // Recipe count = 0
     write_var_uint(&mut buf, 0);
+    // Potion recipes = 0
     write_var_uint(&mut buf, 0);
+    // Potion container change recipes = 0
     write_var_uint(&mut buf, 0);
-    buf.push(1); // clean_recipes = true
+    // Material reducers = 0
+    write_var_uint(&mut buf, 0);
+    // clean_recipes = false
+    buf.push(0);
     (ID_CRAFTING_DATA, buf)
 }
 
