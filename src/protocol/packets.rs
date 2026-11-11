@@ -1182,6 +1182,7 @@ pub fn encode_add_actor(
     write_var_uint(&mut buf, 0); // attributes len = 0
     write_actor_metadata_and_props(&mut buf, None);
     write_var_uint(&mut buf, 0); // actor_links len = 0
+    buf.push(0); // has_passenger_block_data = false (protocol.Optional[PassengerOfBlockData])
     (ID_ADD_ACTOR, buf)
 }
 
