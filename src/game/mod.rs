@@ -1203,7 +1203,7 @@ impl WorldManager {
                     let offset_z = (((*time_guard as f32) * 0.1).cos() * 12.0) as f32;
                     let sx = px + offset_x;
                     let sz = pz + offset_z;
-                    let sy = crate::protocol::world::natural_surface_height(sx as i32, sz as i32) as f32;
+                    let sy = crate::protocol::world::natural_surface_height(sx as i32, sz as i32) as f32 + 1.0;
 
                     let mob_rid = self.allocate_runtime_id();
                     let mob = ActiveMob {

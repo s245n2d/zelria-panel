@@ -921,7 +921,7 @@ fn write_serialized_abilities_data(buf: &mut Vec<u8>, runtime_id: u64) {
     write_var_uint(buf, 1); // layers len = 1
     buf.extend_from_slice(&0u16.to_le_bytes()); // LAYER_BASE
     let abilities_set: u32 = (1 << 20) - 1;
-    let ability_value: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8);
+    let ability_value: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
     buf.extend_from_slice(&abilities_set.to_le_bytes());
     buf.extend_from_slice(&ability_value.to_le_bytes());
     buf.extend_from_slice(&0.05f32.to_le_bytes());
@@ -1145,7 +1145,7 @@ pub fn encode_add_player(
     buf.extend_from_slice(&head_yaw.to_le_bytes());
 
     write_network_item_stack_descriptor(&mut buf, carried_item_id, 1, 1);
-    write_var_int(&mut buf, 2); // GameType::Adventure = 2
+    write_var_int(&mut buf, 0); // GameType::Survival = 0
 
     write_actor_metadata_and_props(&mut buf, Some(player_name));
     write_serialized_abilities_data(&mut buf, target_runtime_id);
