@@ -523,7 +523,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             "[Bedrock] Sending StartGame (runtime_id={}) & world registries to '{}'...",
                             runtime_id, player_name
                         );
-                        let spawn_y = (crate::protocol::world::natural_surface_height(0, 0) as f32) + 2.0;
+                        let spawn_y = (crate::protocol::world::natural_surface_height(0, 0).max(63) as f32) + 2.0;
                         let init_packets = vec![
                             encode_jigsaw_structure_data(),
                             encode_voxel_shapes(),

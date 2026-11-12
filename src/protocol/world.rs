@@ -48,6 +48,25 @@ pub const BLOCK_ANVIL: u32 = 2342441603;             // minecraft:anvil
 pub const BLOCK_HOPPER: u32 = 3036911681;            // minecraft:hopper
 pub const BLOCK_CHEST: u32 = 3162850062;             // minecraft:chest
 
+pub const BLOCK_DEEPSLATE: u32 = 994207970;
+pub const BLOCK_COAL_ORE: u32 = 685383673;
+pub const BLOCK_DEEPSLATE_COAL_ORE: u32 = 680219455;
+pub const BLOCK_IRON_ORE: u32 = 2032622302;
+pub const BLOCK_DEEPSLATE_IRON_ORE: u32 = 1047475280;
+pub const BLOCK_COPPER_ORE: u32 = 2816483885;
+pub const BLOCK_DEEPSLATE_COPPER_ORE: u32 = 2179689791;
+pub const BLOCK_GOLD_ORE: u32 = 2144082742;
+pub const BLOCK_DEEPSLATE_GOLD_ORE: u32 = 360452980;
+pub const BLOCK_REDSTONE_ORE: u32 = 180213920;
+pub const BLOCK_DEEPSLATE_REDSTONE_ORE: u32 = 299238750;
+pub const BLOCK_LAPIS_ORE: u32 = 2930261704;
+pub const BLOCK_DEEPSLATE_LAPIS_ORE: u32 = 3369869386;
+pub const BLOCK_DIAMOND_ORE: u32 = 1419890941;
+pub const BLOCK_DEEPSLATE_DIAMOND_ORE: u32 = 811072115;
+pub const BLOCK_SHORT_GRASS: u32 = 2827903781;
+pub const BLOCK_POPPY: u32 = 3417975282;
+pub const BLOCK_DANDELION: u32 = 2383143704;
+
 const SUBCHUNK_VERSION: u8 = 9;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,20 +296,6 @@ fn pseudo_noise(x: i32, z: i32) -> f32 {
 }
 
 #[inline]
-pub fn natural_surface_height(wx: i32, wz: i32) -> i32 {
-    let fx = wx as f32;
-    let fz = wz as f32;
-
-    // Multi-octave natural terrain noise (hills, valleys, mountains)
-    let n1 = (fx * 0.02).sin() * (fz * 0.02).cos();
-    let n2 = (fx * 0.05 + 1.2).sin() * (fz * 0.05 + 2.3).cos() * 0.5;
-    let n3 = (fx * 0.1).sin() * (fz * 0.1).cos() * 0.25;
-
-    let elevation = (n1 + n2 + n3) * 8.0; // +/- 14 blocks height variation
-    64 + elevation as i32
-}
-
-#[inline]
 fn set_if_in_chunk(
     blocks: &mut [u32; 4096],
     chunk_x: i32,
@@ -309,8 +314,150 @@ fn set_if_in_chunk(
     }
 }
 
-/// Generates a normal, natural Minecraft world chunk (Grass, Dirt, Stone, Bedrock) like vanilla/Paper.
-/// Memory and CPU usage is near zero by using single-block palette storage per section!
+#[inline]
+fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut n = (x as u32).wrapping_mul(374761393)
+        ^ (y as u32).wrapping_mul(1274126177)
+        ^ (z as u32).wrapping_mul(668265263)
+        ^ seed.wrapping_mul(2246822519);
+    n = (n ^ (n >> 15)).wrapping_mul(2246822519);
+    n = (n ^ (n >> 13)).wrapping_mul(3266489917);
+    n ^ (n >> 16)
+}
+
+#[inline]
+fn lattice(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+    (hash3(x, y, z, seed) & 0xFFFF) as f32 / 65535.0
+}
+
+#[inline]
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn value_noise_2d(x: f32, z: f32, seed: u32) -> f32 {
+    let x0 = x.floor();
+    let z0 = z.floor();
+    let fx = smooth(x - x0);
+    let fz = smooth(z - z0);
+    let (ix, iz) = (x0 as i32, z0 as i32);
+    let a = lattice(ix, 0, iz, seed);
+    let b = lattice(ix + 1, 0, iz, seed);
+    let c = lattice(ix, 0, iz + 1, seed);
+    let d = lattice(ix + 1, 0, iz + 1, seed);
+    let top = a + (b - a) * fx;
+    let bot = c + (d - c) * fx;
+    top + (bot - top) * fz
+}
+
+fn value_noise_3d(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+    let x0 = x.floor();
+    let y0 = y.floor();
+    let z0 = z.floor();
+    let fx = smooth(x - x0);
+    let fy = smooth(y - y0);
+    let fz = smooth(z - z0);
+    let (ix, iy, iz) = (x0 as i32, y0 as i32, z0 as i32);
+    let mut v = [0.0f32; 8];
+    for (i, item) in v.iter_mut().enumerate() {
+        let dx = (i & 1) as i32;
+        let dy = ((i >> 1) & 1) as i32;
+        let dz = ((i >> 2) & 1) as i32;
+        *item = lattice(ix + dx, iy + dy, iz + dz, seed);
+    }
+    let x00 = v[0] + (v[1] - v[0]) * fx;
+    let x10 = v[2] + (v[3] - v[2]) * fx;
+    let x01 = v[4] + (v[5] - v[4]) * fx;
+    let x11 = v[6] + (v[7] - v[6]) * fx;
+    let y0v = x00 + (x10 - x00) * fy;
+    let y1v = x01 + (x11 - x01) * fy;
+    y0v + (y1v - y0v) * fz
+}
+
+fn fbm_2d(x: f32, z: f32, octaves: u32, seed: u32) -> f32 {
+    let mut sum = 0.0;
+    let mut amp = 1.0;
+    let mut norm = 0.0;
+    let mut freq = 1.0;
+    for o in 0..octaves {
+        sum += value_noise_2d(x * freq, z * freq, seed.wrapping_add(o * 101)) * amp;
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.0;
+    }
+    sum / norm
+}
+
+const SEA_LEVEL: i32 = 62;
+
+/// Natural terrain height (Y of the top solid block) for a world column.
+pub fn natural_surface_height(wx: i32, wz: i32) -> i32 {
+    let fx = wx as f32;
+    let fz = wz as f32;
+    let continent = fbm_2d(fx / 300.0, fz / 300.0, 3, 11);
+    let detail = fbm_2d(fx / 70.0, fz / 70.0, 4, 23);
+    let peaks = fbm_2d(fx / 160.0, fz / 160.0, 3, 37);
+
+    let mut h = 63.0 + (continent - 0.5) * 36.0 + (detail - 0.5) * 16.0;
+    if continent > 0.58 {
+        h += (continent - 0.58) * peaks * 140.0;
+    }
+    h as i32
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Cave {
+    Solid,
+    Carved,
+}
+
+fn cave_at(wx: i32, wy: i32, wz: i32) -> Cave {
+    let (x, y, z) = (wx as f32, wy as f32, wz as f32);
+    let a = value_noise_3d(x / 22.0, y / 14.0, z / 22.0, 71);
+    let b = value_noise_3d(x / 22.0 + 100.0, y / 14.0, z / 22.0 + 100.0, 72);
+    if (a - 0.5).abs() < 0.05 && (b - 0.5).abs() < 0.05 {
+        return Cave::Carved;
+    }
+    let c = value_noise_3d(x / 40.0, y / 24.0, z / 40.0, 73);
+    if c > 0.78 && wy < 40 {
+        return Cave::Carved;
+    }
+    Cave::Solid
+}
+
+fn ore_at(wx: i32, wy: i32, wz: i32, deep: bool) -> Option<u32> {
+    let r = hash3(wx, wy, wz, 991) % 10000;
+    let pick = |normal: u32, deepv: u32| Some(if deep { deepv } else { normal });
+    if (0..=128).contains(&wy) && r < 90 {
+        return pick(BLOCK_COAL_ORE, BLOCK_DEEPSLATE_COAL_ORE);
+    }
+    if (-24..=56).contains(&wy) && (100..165).contains(&r) {
+        return pick(BLOCK_IRON_ORE, BLOCK_DEEPSLATE_IRON_ORE);
+    }
+    if (-16..=96).contains(&wy) && (170..215).contains(&r) {
+        return pick(BLOCK_COPPER_ORE, BLOCK_DEEPSLATE_COPPER_ORE);
+    }
+    if (-48..=30).contains(&wy) && (220..240).contains(&r) {
+        return pick(BLOCK_GOLD_ORE, BLOCK_DEEPSLATE_GOLD_ORE);
+    }
+    if (-60..=14).contains(&wy) && (245..275).contains(&r) {
+        return pick(BLOCK_REDSTONE_ORE, BLOCK_DEEPSLATE_REDSTONE_ORE);
+    }
+    if (-60..=28).contains(&wy) && (280..296).contains(&r) {
+        return pick(BLOCK_LAPIS_ORE, BLOCK_DEEPSLATE_LAPIS_ORE);
+    }
+    if (-60..=14).contains(&wy) && (300..310).contains(&r) {
+        return pick(BLOCK_DIAMOND_ORE, BLOCK_DEEPSLATE_DIAMOND_ORE);
+    }
+    None
+}
+
+fn is_tree_origin(tx: i32, tz: i32, th: i32) -> bool {
+    th >= 63 && hash3(tx, 0, tz, 555) % 1000 < 11
+}
+
+/// Generates a natural overworld chunk: fractal terrain, oceans, beaches, caves, ores,
+/// bedrock/deepslate, oak trees, grass and flowers.
 pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     let mut writer = Vec::new();
     let dimension = 0i32; // Overworld
@@ -324,137 +471,116 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     writer.push(0); // cache_enabled: false
     write_var_uint(&mut writer, 0); // blob count = 0
 
-    let mut chunk_data = Vec::new();
+    let mut sections = vec![[BLOCK_AIR; 4096]; 24];
+    let mut set = |lx: i32, wy: i32, lz: i32, id: u32, only_air: bool| {
+        if !(-64..320).contains(&wy) {
+            return;
+        }
+        let sec = ((wy + 64) >> 4) as usize;
+        let ly = (wy + 64) & 15;
+        let idx = subchunk_idx(lx, ly, lz);
+        if only_air && sections[sec][idx] != BLOCK_AIR {
+            return;
+        }
+        sections[sec][idx] = id;
+    };
 
-    // Natural procedural elevation with surface trees & flowers
-    // Y < 0: Bedrock at -64, Deepslate/Stone
-    // Y = 0..128: Natural rolling hills, caves, trees, and water bodies
-    for i in 0..24 {
-        let y_section = (i as i8) - 4;
-        chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_section as u8]);
+    for lx in 0..16 {
+        for lz in 0..16 {
+            let wx = chunk_x * 16 + lx;
+            let wz = chunk_z * 16 + lz;
+            let h = natural_surface_height(wx, wz);
+            let beach = h <= SEA_LEVEL + 1;
+            let top_water_floor_gravel = hash3(wx, 0, wz, 17) % 4 == 0;
 
-        if y_section == -4 {
-            // Bedrock floor layer
-            write_single_block_storage(&mut chunk_data, BLOCK_BEDROCK);
-        } else if y_section < 3 {
-            // Underground stone
-            write_single_block_storage(&mut chunk_data, BLOCK_STONE);
-        } else if (3..=6).contains(&y_section) {
-            // Active surface subchunks (Y = 48..111)
-            let base_y = (y_section as i32) * 16;
-            let mut blocks = [BLOCK_AIR; 4096];
-            let mut has_non_air = false;
-
-            for lx in 0..16 {
-                for lz in 0..16 {
-                    let wx = chunk_x * 16 + lx;
-                    let wz = chunk_z * 16 + lz;
-                    let surface_y = natural_surface_height(wx, wz);
-
-                    for ly in 0..16 {
-                        let wy = base_y + ly;
-                        if wy < surface_y - 3 {
-                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_STONE;
-                            has_non_air = true;
-                        } else if wy < surface_y {
-                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_DIRT;
-                            has_non_air = true;
-                        } else if wy == surface_y {
-                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_GRASS;
-                            has_non_air = true;
-                        } else if wy > surface_y && wy <= 62 {
-                            // Water level (ponds/rivers at Y <= 62)
-                            blocks[subchunk_idx(lx, ly, lz)] = BLOCK_WATER;
-                            has_non_air = true;
-                        }
+            for wy in -64..=h {
+                let id = if wy == -64 {
+                    BLOCK_BEDROCK
+                } else if wy < -59 && (hash3(wx, wy, wz, 5) % 5) as i32 > (wy + 64) {
+                    BLOCK_BEDROCK
+                } else if wy == h {
+                    if beach {
+                        if h < SEA_LEVEL && top_water_floor_gravel { BLOCK_GRAVEL } else { BLOCK_SAND }
+                    } else {
+                        BLOCK_GRASS
                     }
-
-                    // Procedural Oak Trees placement (every ~30 blocks based on deterministic noise)
-                    if pseudo_noise(wx, wz) > 0.993 && surface_y >= 63 {
-                        for trunk_y in 1..=4 {
-                            let wy = surface_y + trunk_y;
-                            let ly = wy - base_y;
-                            if (0..16).contains(&ly) {
-                                blocks[subchunk_idx(lx, ly, lz)] = BLOCK_OAK_WOOD;
-                                has_non_air = true;
-                            }
-                        }
-                        // Leaves cap
-                        for dy in 3..=5 {
-                            for dx in -1..=1 {
-                                for dz in -1..=1 {
-                                    let lxx = lx + dx;
-                                    let lzz = lz + dz;
-                                    let wy = surface_y + dy;
-                                    let ly = wy - base_y;
-                                    if (0..16).contains(&lxx) && (0..16).contains(&ly) && (0..16).contains(&lzz) {
-                                        let idx = subchunk_idx(lxx, ly, lzz);
-                                        if blocks[idx] == BLOCK_AIR {
-                                            blocks[idx] = BLOCK_OAK_LEAVES;
-                                            has_non_air = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                } else if wy >= h - 3 {
+                    if beach { BLOCK_SAND } else { BLOCK_DIRT }
+                } else {
+                    let deep = wy < 0 || (wy < 8 && hash3(wx, wy, wz, 9) % 8 < (8 - wy) as u32);
+                    if wy > -60 && wy < h - 6 && cave_at(wx, wy, wz) == Cave::Carved {
+                        if wy < -54 { BLOCK_LAVA } else { BLOCK_AIR }
+                    } else if let Some(ore) = ore_at(wx, wy, wz, deep) {
+                        ore
+                    } else if deep {
+                        BLOCK_DEEPSLATE
+                    } else {
+                        BLOCK_STONE
                     }
+                };
+                if id != BLOCK_AIR {
+                    set(lx, wy, lz, id, false);
+                }
+            }
 
-                    // Procedural Vanilla Structures:
-                    // 1. Village Hut (spawned around chunk coordinates % 16 == 0)
-                    if chunk_x.rem_euclid(16) == 0 && chunk_z.rem_euclid(16) == 0 && lx == 4 && lz == 4 && surface_y >= 63 {
-                        // Cobblestone foundation & Oak plank walls with Glass windows and Chest
-                        for hx in 0..5 {
-                            for hz in 0..5 {
-                                for hy in 1..=4 {
-                                    let wy = surface_y + hy;
-                                    let ly = wy - base_y;
-                                    let lxx = lx + hx;
-                                    let lzz = lz + hz;
-                                    if (0..16).contains(&lxx) && (0..16).contains(&ly) && (0..16).contains(&lzz) {
-                                        let b_id = if hy == 1 {
-                                            BLOCK_COBBLESTONE
-                                        } else if hy == 4 {
-                                            BLOCK_OAK_WOOD
-                                        } else if (hx == 0 || hx == 4 || hz == 0 || hz == 4) && hy == 2 && (hx == 2 || hz == 2) {
-                                            BLOCK_GLASS
-                                        } else if hx == 0 || hx == 4 || hz == 0 || hz == 4 {
-                                            BLOCK_OAK_PLANKS
-                                        } else if hx == 2 && hz == 2 && hy == 2 {
-                                            BLOCK_CHEST
-                                        } else {
-                                            BLOCK_AIR
-                                        };
-                                        blocks[subchunk_idx(lxx, ly, lzz)] = b_id;
-                                        has_non_air = true;
-                                    }
-                                }
-                            }
+            // Oceans / lakes
+            if h < SEA_LEVEL {
+                for wy in (h + 1)..=SEA_LEVEL {
+                    set(lx, wy, lz, BLOCK_WATER, true);
+                }
+            }
+
+            // Grass tufts and flowers on dry grass
+            if !beach {
+                let r = hash3(wx, 1, wz, 321) % 100;
+                if r < 9 {
+                    set(lx, h + 1, lz, BLOCK_SHORT_GRASS, true);
+                } else if r < 11 {
+                    let f = if hash3(wx, 2, wz, 322) & 1 == 0 { BLOCK_POPPY } else { BLOCK_DANDELION };
+                    set(lx, h + 1, lz, f, true);
+                }
+            }
+        }
+    }
+
+    // Oak trees (deterministic per world position so they cross chunk borders cleanly)
+    for tx in (chunk_x * 16 - 2)..(chunk_x * 16 + 18) {
+        for tz in (chunk_z * 16 - 2)..(chunk_z * 16 + 18) {
+            let th = natural_surface_height(tx, tz);
+            if !is_tree_origin(tx, tz, th) {
+                continue;
+            }
+            let trunk = 4 + (hash3(tx, 3, tz, 556) % 3) as i32;
+            // Leaves
+            for dy in (trunk - 2)..=(trunk + 1) {
+                let radius: i32 = if dy >= trunk { 1 } else { 2 };
+                for dx in -radius..=radius {
+                    for dz in -radius..=radius {
+                        if radius == 2 && dx.abs() == 2 && dz.abs() == 2 && hash3(tx + dx, dy, tz + dz, 557) & 1 == 0 {
+                            continue;
                         }
-                    }
-
-                    // 2. Desert / Stone Shrine Ruins (spawned around chunk coordinates % 12 == 6)
-                    if chunk_x.rem_euclid(12) == 6 && chunk_z.rem_euclid(12) == 6 && lx == 7 && lz == 7 && surface_y >= 63 {
-                        for py in 1..=5 {
-                            let wy = surface_y + py;
-                            let ly = wy - base_y;
-                            if (0..16).contains(&ly) {
-                                blocks[subchunk_idx(lx, ly, lz)] = BLOCK_GLOWSTONE;
-                                has_non_air = true;
-                            }
+                        let (lx, lz) = (tx + dx - chunk_x * 16, tz + dz - chunk_z * 16);
+                        if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                            set(lx, th + 1 + dy, lz, BLOCK_OAK_LEAVES, true);
                         }
                     }
                 }
             }
-
-            if has_non_air {
-                write_subchunk_from_blocks(&mut chunk_data, &blocks);
-            } else {
-                write_single_block_storage(&mut chunk_data, BLOCK_AIR);
+            // Trunk
+            let (lx, lz) = (tx - chunk_x * 16, tz - chunk_z * 16);
+            if (0..16).contains(&lx) && (0..16).contains(&lz) {
+                for dy in 1..=trunk {
+                    set(lx, th + dy, lz, BLOCK_OAK_WOOD, false);
+                }
             }
-        } else {
-            // Sky Air
-            write_single_block_storage(&mut chunk_data, BLOCK_AIR);
         }
+    }
+
+    let mut chunk_data = Vec::new();
+    for (i, blocks) in sections.iter().enumerate() {
+        let y_section = (i as i8) - 4;
+        chunk_data.extend_from_slice(&[SUBCHUNK_VERSION, 1, y_section as u8]);
+        write_subchunk_from_blocks(&mut chunk_data, blocks);
     }
 
     // 24 Biome sections (Plains = 1)
@@ -472,6 +598,7 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
 
     (58, writer)
 }
+
 
 /// Generates a Nether dimension chunk (Dimension ID = 1) with Netherrack, Lava lakes, Glowstone ceiling, and Bedrock.
 pub fn encode_nether_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
