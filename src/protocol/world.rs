@@ -147,6 +147,54 @@ pub fn block_id_to_name(id: u32) -> &'static str {
     }
 }
 
+/// Maps a broken block network ID to its vanilla drop (item_id, count).
+pub fn block_to_drop_item(block_id: u32) -> Option<(i16, u16)> {
+    match block_id {
+        BLOCK_STONE => Some((4, 1)),              // Cobblestone
+        BLOCK_COBBLESTONE => Some((4, 1)),        // Cobblestone
+        BLOCK_GRASS | BLOCK_DIRT => Some((3, 1)), // Dirt
+        BLOCK_OAK_WOOD => Some((17, 1)),          // Oak Log
+        BLOCK_OAK_PLANKS => Some((5, 1)),         // Oak Planks
+        BLOCK_SAND => Some((12, 1)),              // Sand
+        BLOCK_GRAVEL => Some((13, 1)),            // Gravel
+        BLOCK_DEEPSLATE => Some((4, 1)),          // Cobblestone fallback
+        BLOCK_COAL_ORE | BLOCK_DEEPSLATE_COAL_ORE => Some((263, 1)), // Coal
+        BLOCK_IRON_ORE | BLOCK_DEEPSLATE_IRON_ORE => Some((15, 1)),  // Iron Ore
+        BLOCK_GOLD_ORE | BLOCK_DEEPSLATE_GOLD_ORE => Some((14, 1)),  // Gold Ore
+        BLOCK_DIAMOND_ORE | BLOCK_DEEPSLATE_DIAMOND_ORE => Some((264, 1)), // Diamond
+        BLOCK_REDSTONE_ORE | BLOCK_DEEPSLATE_REDSTONE_ORE => Some((331, 4)), // Redstone
+        BLOCK_LAPIS_ORE | BLOCK_DEEPSLATE_LAPIS_ORE => Some((351, 4)), // Lapis
+        BLOCK_CRAFTING_TABLE => Some((58, 1)),
+        BLOCK_FURNACE => Some((61, 1)),
+        BLOCK_TORCH => Some((50, 1)),
+        BLOCK_CHEST => Some((54, 1)),
+        _ => None,
+    }
+}
+
+/// Maps a held item ID to the block network ID to place in the world.
+pub fn item_to_place_block(item_id: i16) -> Option<u32> {
+    match item_id {
+        1 => Some(BLOCK_STONE),
+        2 => Some(BLOCK_GRASS),
+        3 => Some(BLOCK_DIRT),
+        4 => Some(BLOCK_COBBLESTONE),
+        5 => Some(BLOCK_OAK_PLANKS),
+        12 => Some(BLOCK_SAND),
+        13 => Some(BLOCK_GRAVEL),
+        17 => Some(BLOCK_OAK_WOOD),
+        20 => Some(BLOCK_GLASS),
+        35 => Some(BLOCK_WHITE_WOOL),
+        49 => Some(BLOCK_OBSIDIAN),
+        50 => Some(BLOCK_TORCH),
+        54 => Some(BLOCK_CHEST),
+        58 => Some(BLOCK_CRAFTING_TABLE),
+        61 => Some(BLOCK_FURNACE),
+        89 => Some(BLOCK_GLOWSTONE),
+        _ => None,
+    }
+}
+
 pub fn load_custom_map(path: &str) -> CustomMapData {
     let p = Path::new(path);
     if let Ok(content) = fs::read_to_string(p)
@@ -403,6 +451,52 @@ pub fn natural_surface_height(wx: i32, wz: i32) -> i32 {
         h += (continent - 0.58) * peaks * 140.0;
     }
     h as i32
+}
+
+/// Returns the natural terrain block at world coordinates `(wx, wy, wz)`.
+pub fn natural_block_at(wx: i32, wy: i32, wz: i32) -> u32 {
+    if wy < -64 || wy >= 320 {
+        return BLOCK_AIR;
+    }
+    let h = natural_surface_height(wx, wz);
+    if wy > h {
+        if wy <= SEA_LEVEL {
+            return BLOCK_WATER;
+        }
+        if is_tree_origin(wx, wz, h) {
+            let trunk = 4 + (hash3(wx, 3, wz, 556) % 3) as i32;
+            if wy <= h + trunk {
+                return BLOCK_OAK_WOOD;
+            }
+        }
+        return BLOCK_AIR;
+    }
+    if wy == -64 || (wy < -59 && (hash3(wx, wy, wz, 5) % 5) as i32 > (wy + 64)) {
+        return BLOCK_BEDROCK;
+    }
+    let beach = h <= SEA_LEVEL + 1;
+    if wy == h {
+        return if beach {
+            if h < SEA_LEVEL && hash3(wx, 0, wz, 17) % 4 == 0 {
+                BLOCK_GRAVEL
+            } else {
+                BLOCK_SAND
+            }
+        } else {
+            BLOCK_GRASS
+        };
+    }
+    if wy >= h - 3 {
+        return if beach { BLOCK_SAND } else { BLOCK_DIRT };
+    }
+    let deep = wy < 0 || (wy < 8 && hash3(wx, wy, wz, 9) % 8 < (8 - wy) as u32);
+    if wy > -60 && wy < h - 6 && cave_at(wx, wy, wz) == Cave::Carved {
+        return if wy < -54 { BLOCK_LAVA } else { BLOCK_AIR };
+    }
+    if let Some(ore) = ore_at(wx, wy, wz, deep) {
+        return ore;
+    }
+    if deep { BLOCK_DEEPSLATE } else { BLOCK_STONE }
 }
 
 #[derive(Clone, Copy, PartialEq)]

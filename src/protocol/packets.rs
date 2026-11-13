@@ -34,6 +34,7 @@ pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_UPDATE_BLOCK: u16 = 21;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
+pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_INTERACT: u16 = 33;
 pub const ID_PLAYER_ACTION: u16 = 36;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
@@ -1335,6 +1336,31 @@ pub fn encode_player_hotbar(slot: u32) -> (u16, Vec<u8>) {
     buf.push(0); // container_id = 0 (WINDOW_ID_INVENTORY)
     buf.push(1); // should_select_slot = true
     (ID_PLAYER_HOTBAR, buf)
+}
+
+/// Encodes `CInventorySlot` (`50`) to update a single inventory slot client-side.
+pub fn encode_inventory_slot(slot: u32, item_id: i16, count: u16, net_id: i32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(32);
+    write_var_uint(&mut buf, 0); // container_id = 0 (WINDOW_ID_INVENTORY)
+    write_var_uint(&mut buf, slot);
+    // full_container_name: ContainerName::Inventory (29), dynamic_id = None (0)
+    buf.push(29);
+    buf.push(0);
+    // storage_item: empty
+    write_network_item_stack_descriptor(&mut buf, 0, 0, 0);
+    // new_item
+    write_network_item_stack_descriptor(&mut buf, item_id, count, net_id);
+    (ID_INVENTORY_SLOT, buf)
+}
+
+/// Parses `SMobEquipment` (`31`) to extract the player's selected hotbar slot.
+pub fn parse_mob_equipment(payload: &[u8]) -> Option<u8> {
+    let mut cursor = Cursor::new(payload);
+    let _runtime_id = read_var_ulong(&mut cursor)?;
+    skip_network_item_descriptor(&mut cursor)?;
+    let _inventory_slot = read_u8(&mut cursor)?;
+    let hotbar_slot = read_u8(&mut cursor)?;
+    Some(hotbar_slot)
 }
 
 /// Encodes `CChangeDimension` (`61`) to trigger the dimension transition loading screen (End Portal effect).

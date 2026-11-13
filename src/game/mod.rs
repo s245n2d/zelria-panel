@@ -31,6 +31,8 @@ pub struct ConnectedPlayer {
     pub head_yaw: f32,
     pub gamemode: GameMode,
     pub is_op: bool,
+    pub inventory: [Option<(i16, u16)>; 36],
+    pub selected_slot: u8,
     pub tx: mpsc::UnboundedSender<Vec<(u16, Vec<u8>)>>,
 }
 
@@ -271,19 +273,37 @@ impl WorldManager {
         // Handle block breaking & block interactions (Container UIs)
         if !input.punched_blocks.is_empty() {
             let mut updates = Vec::new();
+            let mut drops: Vec<(i16, u16)> = Vec::new();
+            let is_creative = {
+                let guard = self.players.read().await;
+                guard.get(&runtime_id).map(|p| p.gamemode == GameMode::Creative).unwrap_or(false)
+            };
             {
                 let mut cblocks = self.custom_blocks.write().await;
                 for (bx, by, bz) in input.punched_blocks {
-                    if let Some(&b_id) = cblocks.get(&(bx, by, bz)) {
-                        // Check if interactive container block was clicked
-                        if b_id == BLOCK_ENCHANTING_TABLE {
-                            self.send_to_player(runtime_id, vec![encode_container_open(10, 3, bx, by, bz, -1)]).await;
-                        } else if b_id == BLOCK_BREWING_STAND {
-                            self.send_to_player(runtime_id, vec![encode_container_open(11, 4, bx, by, bz, -1)]).await;
-                        } else if b_id == BLOCK_ANVIL {
-                            self.send_to_player(runtime_id, vec![encode_container_open(12, 5, bx, by, bz, -1)]).await;
-                        } else if b_id == BLOCK_CHEST {
-                            self.send_to_player(runtime_id, vec![encode_container_open(13, 0, bx, by, bz, -1)]).await;
+                    let b_id = cblocks
+                        .get(&(bx, by, bz))
+                        .copied()
+                        .unwrap_or_else(|| crate::protocol::world::natural_block_at(bx, by, bz));
+                    if b_id == BLOCK_AIR {
+                        continue;
+                    }
+                    // Check if interactive container block was clicked
+                    if b_id == BLOCK_ENCHANTING_TABLE {
+                        self.send_to_player(runtime_id, vec![encode_container_open(10, 3, bx, by, bz, -1)]).await;
+                    } else if b_id == BLOCK_BREWING_STAND {
+                        self.send_to_player(runtime_id, vec![encode_container_open(11, 4, bx, by, bz, -1)]).await;
+                    } else if b_id == BLOCK_ANVIL {
+                        self.send_to_player(runtime_id, vec![encode_container_open(12, 5, bx, by, bz, -1)]).await;
+                    } else if b_id == BLOCK_CHEST {
+                        self.send_to_player(runtime_id, vec![encode_container_open(13, 0, bx, by, bz, -1)]).await;
+                    }
+                    if b_id == BLOCK_BEDROCK && !is_creative {
+                        continue;
+                    }
+                    if !is_creative {
+                        if let Some(drop) = crate::protocol::world::block_to_drop_item(b_id) {
+                            drops.push(drop);
                         }
                     }
                     cblocks.insert((bx, by, bz), BLOCK_AIR);
@@ -293,6 +313,53 @@ impl WorldManager {
             if !updates.is_empty() {
                 self.broadcast_packets(updates, None).await;
             }
+            for (item_id, count) in drops {
+                self.give_player_item(runtime_id, item_id, count).await;
+            }
+        }
+    }
+
+    pub async fn set_selected_slot(&self, runtime_id: u64, slot: u8) {
+        let mut guard = self.players.write().await;
+        if let Some(p) = guard.get_mut(&runtime_id) {
+            p.selected_slot = slot.min(8);
+        }
+    }
+
+    pub async fn give_player_item(&self, runtime_id: u64, item_id: i16, count: u16) {
+        let mut slot_pkt = None;
+        {
+            let mut guard = self.players.write().await;
+            if let Some(p) = guard.get_mut(&runtime_id) {
+                // First try stacking into existing slot
+                let mut target_slot = None;
+                for i in 0..36 {
+                    if let Some((id, c)) = p.inventory[i] {
+                        if id == item_id && c < 64 {
+                            let new_c = (c + count).min(64);
+                            p.inventory[i] = Some((id, new_c));
+                            target_slot = Some((i as u32, id, new_c));
+                            break;
+                        }
+                    }
+                }
+                // Otherwise find first empty slot
+                if target_slot.is_none() {
+                    for i in 0..36 {
+                        if p.inventory[i].is_none() {
+                            p.inventory[i] = Some((item_id, count.min(64)));
+                            target_slot = Some((i as u32, item_id, count.min(64)));
+                            break;
+                        }
+                    }
+                }
+                if let Some((s, id, c)) = target_slot {
+                    slot_pkt = Some(encode_inventory_slot(s, id, c, (s as i32) + 1));
+                }
+            }
+        }
+        if let Some(pkt) = slot_pkt {
+            self.send_to_player(runtime_id, vec![pkt]).await;
         }
     }
 
@@ -368,7 +435,34 @@ impl WorldManager {
     /// Handles block placement or item usage from inventory transactions with physics (Gravity & Flow)
     pub async fn handle_block_placement(&self, runtime_id: u64, pos: (i32, i32, i32)) {
         let (bx, by, bz) = pos;
-        let block_to_place = BLOCK_STONE;
+        let mut block_to_place = None;
+        let mut slot_update = None;
+        {
+            let mut guard = self.players.write().await;
+            if let Some(p) = guard.get_mut(&runtime_id) {
+                let s = (p.selected_slot as usize).min(8);
+                if let Some((item_id, count)) = p.inventory[s] {
+                    if let Some(b_id) = crate::protocol::world::item_to_place_block(item_id) {
+                        block_to_place = Some(b_id);
+                        if p.gamemode != GameMode::Creative {
+                            if count <= 1 {
+                                p.inventory[s] = None;
+                                slot_update = Some(encode_inventory_slot(s as u32, 0, 0, 0));
+                            } else {
+                                p.inventory[s] = Some((item_id, count - 1));
+                                slot_update = Some(encode_inventory_slot(s as u32, item_id, count - 1, (s as i32) + 1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let Some(block_to_place) = block_to_place else {
+            return;
+        };
+        if let Some(pkt) = slot_update {
+            self.send_to_player(runtime_id, vec![pkt]).await;
+        }
         {
             let mut cblocks = self.custom_blocks.write().await;
             cblocks.insert((bx, by, bz), block_to_place);

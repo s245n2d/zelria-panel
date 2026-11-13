@@ -611,13 +611,15 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                             xuid: player_xuid.clone(),
                             skin: player_skin.clone(),
                             x: 0.5,
-                            y: 68.0 + 1.62,
+                            y: (crate::protocol::world::natural_surface_height(0, 0).max(63) as f32) + 2.0 + 1.62,
                             z: 0.5,
                             pitch: 0.0,
                             yaw: 0.0,
                             head_yaw: 0.0,
                             gamemode: GameMode::Survival,
                             is_op: true,
+                            inventory: [None; 36],
+                            selected_slot: 0,
                             tx: tx.clone(),
                         };
                         world_mgr.register_player(connected_player).await;
@@ -716,6 +718,11 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                                     .await;
                             }
                         }
+                    }
+                }
+                ID_MOB_EQUIPMENT => {
+                    if let Some(slot) = parse_mob_equipment(&payload) {
+                        world_mgr.set_selected_slot(runtime_id, slot).await;
                     }
                 }
                 ID_PLAYER_ACTION => {
