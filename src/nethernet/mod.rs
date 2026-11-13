@@ -9,7 +9,7 @@ use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{
     Arc, LazyLock,
@@ -415,6 +415,9 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
     let mut player_uuid = Uuid::new_v4();
     let mut player_skin = PlayerSkin::default();
     let mut spawned = false;
+    let mut sent_chunks: HashSet<(i32, i32)> = HashSet::new();
+    let mut view_radius: i32 = 4;
+    let mut last_chunk: (i32, i32) = (0, 0);
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<(u16, Vec<u8>)>>();
 
@@ -553,7 +556,8 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 }
                 ID_REQUEST_CHUNK_RADIUS => {
                     let req_radius = parse_request_chunk_radius(&payload).unwrap_or(4);
-                    let radius = req_radius.clamp(3, 4);
+                    let radius = req_radius.clamp(3, 6);
+                    view_radius = radius;
                     info!(
                         "[Bedrock] SRequestChunkRadius (req={}, clamped={}) from '{}'",
                         req_radius, radius, player_name
@@ -579,6 +583,7 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                         for cx in -radius..=radius {
                             let mut row_packets = Vec::with_capacity((radius * 2 + 1) as usize);
                             for cz in -radius..=radius {
+                                sent_chunks.insert((cx, cz));
                                 row_packets.push(encode_world_chunk(cx, cz));
                             }
                             if let Err(e) = send_packets(&session, &row_packets, compressed).await {
@@ -654,6 +659,32 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                     if spawned
                         && let Some(input_tick) = parse_player_auth_input(&payload)
                     {
+                        let cx = (input_tick.x / 16.0).floor() as i32;
+                        let cz = (input_tick.z / 16.0).floor() as i32;
+                        if (cx, cz) != last_chunk {
+                            last_chunk = (cx, cz);
+                            let r = view_radius;
+                            let publisher = encode_network_chunk_publisher_update(
+                                input_tick.x.floor() as i32,
+                                input_tick.y.floor() as i32,
+                                input_tick.z.floor() as i32,
+                                (r as u32) * 16,
+                            );
+                            let _ = send_packets(&session, &[publisher], compressed).await;
+                            sent_chunks.retain(|&(x, z)| (x - cx).abs() <= r + 1 && (z - cz).abs() <= r + 1);
+                            for dx in -r..=r {
+                                let mut row = Vec::new();
+                                for dz in -r..=r {
+                                    let key = (cx + dx, cz + dz);
+                                    if sent_chunks.insert(key) {
+                                        row.push(encode_world_chunk(key.0, key.1));
+                                    }
+                                }
+                                if !row.is_empty() {
+                                    let _ = send_packets(&session, &row, compressed).await;
+                                }
+                            }
+                        }
                         world_mgr.handle_player_input(runtime_id, input_tick).await;
                     }
                 }
