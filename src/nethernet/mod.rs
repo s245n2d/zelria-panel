@@ -730,8 +730,8 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 }
                 ID_PLAYER_ACTION => {
                     if let Some((action, (bx, by, bz))) = parse_player_action(&payload) {
-                        // StartDestroyBlock(0) or CreativeDestroyBlock(14) or PredictDestroyBlock(26)
-                        if matches!(action, 0 | 14 | 18 | 26 | 27) {
+                        // StopDestroyBlock(2), CreativeDestroyBlock(14), PredictDestroyBlock(26)
+                        if matches!(action, 2 | 14 | 26) {
                             let fake_tick = PlayerInputTick {
                                 pitch: 0.0,
                                 yaw: 0.0,
