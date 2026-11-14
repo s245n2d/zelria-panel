@@ -937,6 +937,10 @@ pub fn encode_update_abilities(runtime_id: u64) -> (u16, Vec<u8>) {
 }
 
 pub fn encode_update_attributes(runtime_id: u64) -> (u16, Vec<u8>) {
+    encode_update_attributes_values(runtime_id, 20.0, 20.0)
+}
+
+pub fn encode_update_attributes_values(runtime_id: u64, health: f32, hunger: f32) -> (u16, Vec<u8>) {
     let mut buf = Vec::with_capacity(256);
     write_var_ulong(&mut buf, runtime_id);
 
@@ -945,8 +949,8 @@ pub fn encode_update_attributes(runtime_id: u64) -> (u16, Vec<u8>) {
         ("minecraft:underwater_movement", 0.0, 3.402_823_5e38, 0.02),
         ("minecraft:gravity", 0.0, 1.0, 0.08),
         ("minecraft:air", 0.0, 400.0, 400.0),
-        ("minecraft:health", 0.0, 20.0, 20.0),
-        ("minecraft:player.hunger", 0.0, 20.0, 20.0),
+        ("minecraft:health", 0.0, 20.0, health.clamp(0.0, 20.0)),
+        ("minecraft:player.hunger", 0.0, 20.0, hunger.clamp(0.0, 20.0)),
     ];
 
     write_var_uint(&mut buf, attrs.len() as u32);

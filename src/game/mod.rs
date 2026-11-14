@@ -31,6 +31,9 @@ pub struct ConnectedPlayer {
     pub head_yaw: f32,
     pub gamemode: GameMode,
     pub is_op: bool,
+    pub health: f32,
+    pub hunger: f32,
+    pub last_safe_y: f32,
     pub inventory: [Option<(i16, u16)>; 36],
     pub selected_slot: u8,
     pub tx: mpsc::UnboundedSender<Vec<(u16, Vec<u8>)>>,
@@ -363,6 +366,50 @@ impl WorldManager {
         }
     }
 
+    /// Applies survival damage to a player, syncs health, and handles death/respawn.
+    pub async fn damage_player(&self, runtime_id: u64, amount: f32, death_msg: &str) {
+        let mut died = false;
+        let mut p_name = String::new();
+        let mut attr_pkt = None;
+        let mut hurt_pkt = None;
+        {
+            let mut guard = self.players.write().await;
+            if let Some(p) = guard.get_mut(&runtime_id) {
+                if p.gamemode != GameMode::Survival && p.gamemode != GameMode::Adventure {
+                    return;
+                }
+                p.health = (p.health - amount).max(0.0);
+                hurt_pkt = Some(encode_level_sound_event("game.player.hurt", p.x, p.y, p.z));
+                if p.health <= 0.0 {
+                    died = true;
+                    p_name = p.name.clone();
+                    p.health = 20.0;
+                    p.hunger = 20.0;
+                }
+                attr_pkt = Some(encode_update_attributes_values(runtime_id, p.health, p.hunger));
+            }
+        }
+        let mut pkts = Vec::new();
+        if let Some(h) = hurt_pkt {
+            pkts.push(h);
+        }
+        if let Some(a) = attr_pkt {
+            pkts.push(a);
+        }
+        if !pkts.is_empty() {
+            self.send_to_player(runtime_id, pkts).await;
+        }
+        if died {
+            let spawn_y = (crate::protocol::world::natural_surface_height(0, 0).max(63) as f32) + 2.0;
+            self.broadcast_packets(
+                vec![encode_system_message(&format!("§c{} {}", p_name, death_msg))],
+                None,
+            )
+            .await;
+            self.teleport_player(runtime_id, 0.5, spawn_y, 0.5, 0.0).await;
+        }
+    }
+
     /// Handles entity interactions (PvP attack / damage knockback)
     pub async fn handle_entity_interaction(&self, attacker_id: u64, target_id: u64, is_attack: bool) {
         if is_attack {
@@ -392,6 +439,7 @@ impl WorldManager {
 
             // Damage Mob or Boss entity
             let mut boss_update = None;
+            let mut killed_mob_type: Option<String> = None;
             {
                 let mut m_guard = self.mobs.write().await;
                 if let Some(mob) = m_guard.get_mut(&target_id) {
@@ -400,6 +448,31 @@ impl WorldManager {
                         let pct = mob.health / mob.max_health;
                         boss_update = Some((mob.runtime_id, pct));
                     }
+                    if mob.health <= 0.0 {
+                        killed_mob_type = Some(mob.entity_type.clone());
+                    }
+                }
+                if killed_mob_type.is_some() {
+                    m_guard.remove(&target_id);
+                }
+            }
+            if let Some(mtype) = killed_mob_type {
+                self.broadcast_packets(vec![encode_remove_actor(target_id as i64)], None).await;
+                let drop = if mtype.contains("cow") {
+                    Some((363, 2)) // Raw Beef
+                } else if mtype.contains("pig") {
+                    Some((319, 2)) // Raw Porkchop
+                } else if mtype.contains("sheep") {
+                    Some((35, 1)) // White Wool
+                } else if mtype.contains("zombie") {
+                    Some((367, 1)) // Rotten Flesh
+                } else if mtype.contains("skeleton") {
+                    Some((352, 1)) // Bone
+                } else {
+                    None
+                };
+                if let Some((item_id, cnt)) = drop {
+                    self.give_player_item(attacker_id, item_id, cnt).await;
                 }
             }
             if let Some((b_id, pct)) = boss_update {
@@ -1170,6 +1243,93 @@ impl WorldManager {
                     vec![encode_system_message("§a[Zelria] 設定ファイル (zelria.toml) をリロードし、全プレイヤーへ同期しました！")],
                 )
                 .await;
+            }
+            "craft" => {
+                let target = parts.next().unwrap_or("").to_ascii_lowercase();
+                let mut msg = "§e使い方: /craft <planks|stick|table|furnace|torch>".to_string();
+                let mut crafted: Option<(i16, u16)> = None;
+                let mut consumed_slots: Vec<(u32, i16, u16)> = Vec::new();
+                {
+                    let mut guard = self.players.write().await;
+                    if let Some(p) = guard.get_mut(&runtime_id) {
+                        let mut take_item = |req_id: i16, req_cnt: u16| -> bool {
+                            let total: u16 = p.inventory.iter().filter_map(|s| *s).filter(|(id, _)| *id == req_id).map(|(_, c)| c).sum();
+                            if total < req_cnt {
+                                return false;
+                            }
+                            let mut rem = req_cnt;
+                            for i in 0..36 {
+                                if let Some((id, c)) = p.inventory[i] {
+                                    if id == req_id {
+                                        if c <= rem {
+                                            rem -= c;
+                                            p.inventory[i] = None;
+                                            consumed_slots.push((i as u32, 0, 0));
+                                        } else {
+                                            p.inventory[i] = Some((id, c - rem));
+                                            consumed_slots.push((i as u32, id, c - rem));
+                                            rem = 0;
+                                        }
+                                        if rem == 0 {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            true
+                        };
+                        match target.as_str() {
+                            "planks" => {
+                                if take_item(17, 1) {
+                                    crafted = Some((5, 4));
+                                    msg = "§aオークの木材 x4 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§cオークの原木が1個必要です。".to_string();
+                                }
+                            }
+                            "stick" | "sticks" => {
+                                if take_item(5, 2) {
+                                    crafted = Some((280, 4));
+                                    msg = "§a棒 x4 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c木材が2個必要です。".to_string();
+                                }
+                            }
+                            "table" | "crafting_table" => {
+                                if take_item(5, 4) {
+                                    crafted = Some((58, 1));
+                                    msg = "§a作業台 x1 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c木材が4個必要です。".to_string();
+                                }
+                            }
+                            "furnace" => {
+                                if take_item(4, 8) {
+                                    crafted = Some((61, 1));
+                                    msg = "§aかまど x1 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c丸石が8個必要です。".to_string();
+                                }
+                            }
+                            "torch" => {
+                                if take_item(263, 1) && take_item(280, 1) {
+                                    crafted = Some((50, 4));
+                                    msg = "§a松明 x4 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c石炭1個と棒1本が必要です。".to_string();
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                for (s, id, cnt) in consumed_slots {
+                    self.send_to_player(runtime_id, vec![encode_inventory_slot(s, id, cnt, if cnt == 0 { 0 } else { (s as i32) + 1 })]).await;
+                }
+                if let Some((out_id, out_cnt)) = crafted {
+                    self.give_player_item(runtime_id, out_id, out_cnt).await;
+                }
+                self.send_to_player(runtime_id, vec![encode_system_message(&msg)]).await;
             }
             "help" => {
                 self.send_to_player(
