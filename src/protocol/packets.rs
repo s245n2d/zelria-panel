@@ -1347,12 +1347,8 @@ pub fn encode_inventory_slot(slot: u32, item_id: i16, count: u16, net_id: i32) -
     let mut buf = Vec::with_capacity(32);
     write_var_uint(&mut buf, 0); // container_id = 0 (WINDOW_ID_INVENTORY)
     write_var_uint(&mut buf, slot);
-    // full_container_name: ContainerName::Inventory (29), dynamic_id = None (0)
-    buf.push(29);
-    buf.push(0);
-    // storage_item: empty
-    write_network_item_stack_descriptor(&mut buf, 0, 0, 0);
-    // new_item
+    buf.push(0); // Container: Optional::None
+    buf.push(0); // StorageItem: Optional::None
     write_network_item_stack_descriptor(&mut buf, item_id, count, net_id);
     (ID_INVENTORY_SLOT, buf)
 }
