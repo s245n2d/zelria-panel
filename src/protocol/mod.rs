@@ -173,7 +173,7 @@ pub fn decode_batch(raw_batch: &[u8], compressed: bool) -> Result<Vec<DecodedGam
                 out
             }
             0xff => payload.to_vec(),
-            other => return Err(format!("Unsupported compression method: 0x{other:02x}")),
+            _ => raw_batch.to_vec(),
         }
     };
 

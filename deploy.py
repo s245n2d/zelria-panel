@@ -2,7 +2,7 @@ import os
 import posixpath
 import paramiko
 
-REMOTE_HOST = '192.168.0.149'
+REMOTE_HOST = '192.168.0.180'
 REMOTE_USER = 'sdj'
 REMOTE_PASS = 'nakadashi0721'
 REMOTE_DIR = '/home/sdj/ZelriaEngine'

@@ -5,6 +5,14 @@ edition = "2024"
 authors = ["Zelria Team"]
 description = "ZelriaEngine - Scratch-built Minecraft Bedrock Edition Minigame Server Engine"
 
+[[bin]]
+name = "zelria-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "zelria-panel"
+path = "src/bin/panel.rs"
+
 [dependencies]
 tokio = { version = "1.40", features = ["full"] }
 tokio-util = "0.7"
@@ -26,3 +34,6 @@ async-trait = "0.1"
 p384 = { version = "0.13", features = ["ecdsa", "pkcs8", "arithmetic"] }
 webrtc = "0.21.1"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+qrcode = { version = "0.14", default-features = false }
+mysql = { version = "25", default-features = false, features = ["minimal"] }
+redis = "0.27"

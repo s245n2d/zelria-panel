@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ログイン | zelria.net</title>
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Lato', sans-serif; background: #ecf0f1; color: #2c3e50; min-height: 100vh; display: flex; flex-direction: column; }
+    header { background: #2c3e50; height: 60px; display: flex; align-items: center; padding: 0 28px; }
+    header a { color: #fff; text-decoration: none; font-size: 22px; font-weight: 900; }
+    header span { color: #2ecc71; }
+    main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { background: #fff; width: 100%; max-width: 400px; padding: 36px 32px; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+    h1 { font-size: 22px; font-weight: 900; text-align: center; margin-bottom: 8px; }
+    .sub { font-size: 13px; color: #7f8c8d; text-align: center; margin-bottom: 24px; }
+    .btn-google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 12px; border: 1px solid #dcdde1; border-radius: 4px; background: #fff; color: #2c3e50; font-weight: 700; font-size: 14px; cursor: pointer; text-decoration: none; transition: background .15s; }
+    .btn-google:hover { background: #f8f9fa; }
+    .divider { display: flex; align-items: center; gap: 12px; margin: 22px 0; color: #95a5a6; font-size: 12px; }
+    .divider:before, .divider:after { content: ''; flex: 1; height: 1px; background: #ecf0f1; }
+    label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+    input { width: 100%; padding: 11px 12px; border: 1px solid #dcdde1; border-radius: 4px; font-size: 14px; margin-bottom: 16px; outline: none; }
+    input:focus { border-color: #27ae60; }
+    .btn-submit { width: 100%; padding: 13px; border: 0; border-radius: 4px; background: #27ae60; color: #fff; font-weight: 900; font-size: 15px; cursor: pointer; }
+    .btn-submit:hover { filter: brightness(1.06); }
+    .err { color: #e74c3c; font-size: 13px; margin-bottom: 12px; text-align: center; display: none; }
+    .foot { margin-top: 20px; text-align: center; font-size: 12px; color: #95a5a6; }
+    .foot a { color: #27ae60; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header><a href="/">addns<span>.net</span></a></header>
+  <main>
+    <div class="card">
+      <h1>ログイン / 新規登録</h1>
+      <p class="sub">Minecraft サーバーを管理するにはログインしてください</p>
+
+      <div id="google-login-wrap" style="display:none">
+      <a href="/auth/google" class="btn-google">
+        <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+        Google でログイン
+      </a>
+
+      <div class="divider">または</div>
+      </div>
+
+      <form id="login-form">
+        <div class="err" id="err"></div>
+        <label for="email">メールアドレス</label>
+        <input id="email" type="email" required placeholder="you@example.com" />
+        <button type="submit" class="btn-submit">メールアドレスで続ける</button>
+      </form>
+
+      <div class="foot">
+        続行することで <a href="/terms">利用規約</a> と <a href="/privacy">プライバシーポリシー</a> に同意したことになります。
+      </div>
+    </div>
+  </main>
+
+  <script>
+    document.getElementById('login-form').onsubmit = async e => {
+      e.preventDefault();
+      const err = document.getElementById('err');
+      err.style.display = 'none';
+      const email = document.getElementById('email').value.trim();
+      const r = await fetch('/api/register', { method: 'POST', body: JSON.stringify({ email }) });
+      const d = await r.json();
+      if (d.ok) {
+        localStorage.setItem('zelria_email', d.email);
+        location.href = '/panel';
+      } else {
+        err.textContent = d.error || 'ログインに失敗しました';
+        err.style.display = 'block';
+      }
+    };
+  </script>
+</body>
+</html>

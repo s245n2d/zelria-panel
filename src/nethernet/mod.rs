@@ -77,12 +77,15 @@ impl NetherNetDiscoveryServer {
         let (incoming_tx, incoming_rx) = mpsc::channel(128);
         let identity_key = create_identity_key();
 
+        let external_ip = std::env::var("ZELRIA_EXTERNAL_IP")
+            .ok()
+            .and_then(|s| s.trim().parse::<IpAddr>().ok());
         let state = NetherNetState {
             incoming: incoming_tx,
             identity_key,
             stun_servers: Arc::new(Vec::new()),
             ice_local_addr,
-            external_ip: None,
+            external_ip,
             ice_router,
             stop_token,
         };
@@ -224,6 +227,9 @@ impl NetherNetDiscoveryServer {
                             }
                         }
                     }
+                    if advertised_ip.is_none() {
+                        advertised_ip = state.external_ip;
+                    }
                     if advertised_ip.is_none()
                         && let Ok(local_addr) = stream.local_addr()
                         && !local_addr.ip().is_unspecified()
@@ -277,7 +283,13 @@ impl NetherNetDiscoveryServer {
 
     async fn run_udp_discovery(&self) -> std::io::Result<()> {
         let bind_addr = format!("{}:{}", self.config.bind_address, DISCOVERY_PORT);
-        let socket = Arc::new(UdpSocket::bind(&bind_addr).await?);
+        let socket = match UdpSocket::bind(&bind_addr).await {
+            Ok(s) => Arc::new(s),
+            Err(e) => {
+                warn!("[NetherNet] LAN Discovery port {} already in use ({}), skipping", DISCOVERY_PORT, e);
+                return Ok(());
+            }
+        };
         socket.set_broadcast(true)?;
         info!(
             "ZelriaEngine NetherNet LAN Discovery bound to {} (Network ID: {:016x})",
@@ -397,8 +409,38 @@ impl NetherNetDiscoveryServer {
     }
 }
 
+pub enum BedrockTransport {
+    NetherNet(Arc<NetherNetSession>),
+    RakNet {
+        addr: SocketAddr,
+        rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<Vec<u8>>>,
+        tx: mpsc::UnboundedSender<Vec<u8>>,
+    },
+}
+
+impl BedrockTransport {
+    fn address(&self) -> SocketAddr {
+        match self {
+            Self::NetherNet(s) => s.address(),
+            Self::RakNet { addr, .. } => *addr,
+        }
+    }
+    async fn recv(&self) -> Option<Bytes> {
+        match self {
+            Self::NetherNet(s) => s.recv().await,
+            Self::RakNet { rx, .. } => rx.lock().await.recv().await.map(Bytes::from),
+        }
+    }
+    async fn send(&self, data: Bytes) -> Result<(), String> {
+        match self {
+            Self::NetherNet(s) => s.send(data).await,
+            Self::RakNet { tx, .. } => tx.send(data.to_vec()).map_err(|e| e.to_string()),
+        }
+    }
+}
+
 async fn send_packets(
-    session: &NetherNetSession,
+    session: &BedrockTransport,
     packets: &[(u16, Vec<u8>)],
     compressed: bool,
 ) -> Result<(), String> {
@@ -407,6 +449,10 @@ async fn send_packets(
 }
 
 async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<WorldManager>) {
+    handle_bedrock_transport(Arc::new(BedrockTransport::NetherNet(session)), world_mgr).await;
+}
+
+pub async fn handle_bedrock_transport(session: Arc<BedrockTransport>, world_mgr: Arc<WorldManager>) {
     let peer_addr = session.address();
     let runtime_id = world_mgr.allocate_runtime_id();
     let mut compressed = false;
@@ -473,6 +519,32 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                     compressed = true;
                 }
                 ID_LOGIN => {
+                    if let Ok(sleep_msg) = std::env::var("ZELRIA_SLEEP_MSG") {
+                        let final_msg = if let Ok(err_api) = std::env::var("ZELRIA_ERROR_API") {
+                            std::process::Command::new("curl")
+                                .args(["-s", "-m", "2", "-X", "POST", &err_api])
+                                .output()
+                                .ok()
+                                .and_then(|o| String::from_utf8(o.stdout).ok())
+                                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                                .and_then(|v| v.get("mc_message").and_then(|m| m.as_str()).map(|m| m.to_string()))
+                                .unwrap_or(sleep_msg)
+                        } else {
+                            sleep_msg
+                        };
+                        info!("[Sleeper] Sending Bedrock Disconnect + QR to {}", peer_addr);
+                        let dc = encode_disconnect(&final_msg);
+                        let _ = send_packets(&session, &[dc], compressed).await;
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        if let Ok(wake_url) = std::env::var("ZELRIA_WAKE_URL") {
+                            if !wake_url.is_empty() {
+                                let _ = std::process::Command::new("curl")
+                                    .args(["-s", "-X", "POST", &wake_url])
+                                    .spawn();
+                            }
+                        }
+                        break;
+                    }
                     match parse_login(&payload) {
                         Ok(info) => {
                             player_name = info.display_name.clone();
@@ -730,8 +802,23 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                 }
                 ID_PLAYER_ACTION => {
                     if let Some((action, (bx, by, bz))) = parse_player_action(&payload) {
-                        // StopDestroyBlock(2), CreativeDestroyBlock(14), PredictDestroyBlock(26)
-                        if matches!(action, 2 | 14 | 26) {
+                        if action == 0 {
+                            // StartDestroyBlock -> block crack animation
+                            world_mgr
+                                .broadcast_packets(
+                                    vec![encode_level_event(3600, bx as f32, by as f32, bz as f32, 1600)],
+                                    None,
+                                )
+                                .await;
+                        } else if action == 1 {
+                            // AbortDestroyBlock -> stop crack animation
+                            world_mgr
+                                .broadcast_packets(
+                                    vec![encode_level_event(3601, bx as f32, by as f32, bz as f32, 0)],
+                                    None,
+                                )
+                                .await;
+                        } else if matches!(action, 2 | 14 | 26) {
                             let fake_tick = PlayerInputTick {
                                 pitch: 0.0,
                                 yaw: 0.0,
@@ -741,6 +828,9 @@ async fn handle_bedrock_session(session: Arc<NetherNetSession>, world_mgr: Arc<W
                                 head_yaw: 0.0,
                                 start_using_item: false,
                                 punched_blocks: vec![(bx, by, bz)],
+                                placed_blocks: Vec::new(),
+                                break_starts: Vec::new(),
+                                break_aborts: Vec::new(),
                             };
                             world_mgr.handle_player_input(runtime_id, fake_tick).await;
                         }

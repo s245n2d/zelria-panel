@@ -1,0 +1,1811 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zelria | サーバー</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Lato', sans-serif; background: #ecf0f1; color: #2c3e50; font-size: 15px; }
+    .ad-slot { display: none !important; }
+    a { color: inherit; text-decoration: none; }
+
+    header { background: #2c3e50; height: 56px; display: flex; align-items: center; padding: 0 20px; color: #fff; }
+    header .logo { font-weight: 900; font-size: 22px; letter-spacing: .5px; }
+    header .logo span { color: #2ecc71; }
+    header .right { margin-left: auto; font-size: 14px; opacity: .85; display: flex; align-items: center; gap: 8px; }
+
+    .wrap { display: flex; min-height: calc(100vh - 56px); }
+    nav { width: 210px; background: #34495e; padding-top: 10px; flex-shrink: 0; display: flex; flex-direction: column; }
+    nav .item { display: flex; align-items: center; gap: 12px; padding: 13px 22px; color: #bdc3c7; cursor: pointer; font-weight: 700; border-left: 4px solid transparent; }
+    nav .item:hover { background: #3d566e; color: #fff; }
+    nav .item.active { background: #2c3e50; color: #fff; border-left-color: #2ecc71; }
+    nav .item svg { width: 18px; height: 18px; }
+    nav:not(.in-room) .room-only { display: none; }
+    nav .room-banner { display: none; padding: 12px 18px; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 6px; }
+    nav.in-room .room-banner { display: block; }
+
+    main { flex: 1; padding: 30px; max-width: 980px; }
+    .page { display: none; }
+    .page.active { display: block; }
+    h2 { font-size: 22px; font-weight: 900; margin-bottom: 18px; }
+
+    .box { background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 20px; }
+
+    .server-head { padding: 22px 26px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #ecf0f1; }
+    .server-head .name { font-size: 20px; font-weight: 900; }
+    .server-head .addr { margin-left: auto; display: flex; align-items: center; gap: 8px; background: #ecf0f1; padding: 8px 12px; border-radius: 4px; font-family: monospace; font-size: 14px; cursor: pointer; }
+    .server-head .addr:hover { background: #dfe6e9; }
+
+    .status { padding: 34px 26px; text-align: center; }
+    .status-label { display: inline-flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 900; padding: 14px 34px; border-radius: 4px; color: #fff; }
+    .status-label.online { background: #2ecc71; }
+    .status-label.offline { background: #e74c3c; }
+    .status-label.loading { background: #f39c12; }
+    .status-sub { margin-top: 14px; color: #7f8c8d; font-size: 14px; }
+
+    .btn-row { display: flex; justify-content: center; gap: 12px; padding: 0 26px 34px; }
+    .btn { border: 0; cursor: pointer; font-family: inherit; font-weight: 900; font-size: 18px; padding: 16px 46px; border-radius: 4px; color: #fff; transition: filter .15s; }
+    .btn:hover { filter: brightness(1.08); }
+    .btn:disabled { opacity: .55; cursor: default; filter: none; }
+    .btn-green { background: #27ae60; }
+    .btn-orange { background: #e67e22; }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid #ecf0f1; }
+    .stats div { padding: 18px; text-align: center; border-right: 1px solid #ecf0f1; }
+    .stats div:last-child { border-right: 0; }
+    .stats .k { font-size: 12px; color: #95a5a6; text-transform: uppercase; letter-spacing: .5px; }
+    .stats .v { font-size: 18px; font-weight: 900; margin-top: 4px; }
+
+    .help { padding: 20px 26px; font-size: 14px; line-height: 1.8; color: #555; }
+    .help b { color: #2c3e50; }
+
+    .console { background: #1e272e; color: #d2dae2; font-family: monospace; font-size: 13px; height: 440px; overflow-y: auto; padding: 14px 16px; border-radius: 4px 4px 0 0; white-space: pre-wrap; word-break: break-all; line-height: 1.55; }
+    .console-input { display: flex; }
+    .console-input input { flex: 1; border: 0; padding: 14px 16px; font-family: monospace; font-size: 14px; background: #fff; outline: none; border-radius: 0 0 0 4px; }
+    .console-input button { border: 0; background: #27ae60; color: #fff; font-weight: 900; padding: 0 26px; cursor: pointer; border-radius: 0 0 4px 0; font-family: inherit; }
+
+    .opt { display: flex; align-items: center; padding: 18px 26px; border-bottom: 1px solid #ecf0f1; }
+    .opt:last-child { border-bottom: 0; }
+    .opt .label { font-weight: 700; }
+    .opt .desc { font-size: 13px; color: #95a5a6; margin-top: 3px; }
+    .opt .ctrl { margin-left: auto; }
+    .opt select, .opt input[type=text], .opt input[type=number] { padding: 8px 10px; border: 1px solid #dcdde1; border-radius: 4px; font-family: inherit; font-size: 14px; min-width: 180px; }
+    .switch { position: relative; width: 46px; height: 24px; display: inline-block; }
+    .switch input { display: none; }
+    .switch span { position: absolute; inset: 0; background: #bdc3c7; border-radius: 24px; cursor: pointer; transition: .2s; }
+    .switch span:before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+    .switch input:checked + span { background: #2ecc71; }
+    .switch input:checked + span:before { transform: translateX(22px); }
+
+    .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #2c3e50; color: #fff; padding: 12px 22px; border-radius: 4px; font-weight: 700; opacity: 0; transition: opacity .2s; pointer-events: none; }
+    .toast.show { opacity: 1; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .spin { animation: spin 1s linear infinite; }
+    .queue-box { max-width: 360px; margin: 16px auto 0; display: none; }
+    .queue-bar { height: 8px; background: #ecf0f1; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+    .queue-fill { height: 100%; width: 0%; background: #2ecc71; transition: width .4s ease; }
+    .ed-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 700px) { .ed-grid { grid-template-columns: 1fr; } }
+    .ed-card { border: 2px solid #dfe6e9; border-radius: 8px; overflow: hidden; cursor: pointer; background: #fff; transition: border-color .15s, box-shadow .15s, transform .1s; position: relative; }
+    .ed-card:hover { border-color: #95a5a6; transform: translateY(-2px); }
+    .ed-card.selected { border-color: #27ae60; box-shadow: 0 0 0 3px rgba(46,204,113,.22); }
+    .ed-card .ed-check { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; background: #27ae60; color: #fff; display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; z-index: 2; }
+    .ed-card.selected .ed-check { display: flex; }
+    .ed-card .ed-banner { height: 108px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; }
+    .ed-card .ed-banner img { width: 54px; height: 54px; object-fit: contain; filter: drop-shadow(0 3px 6px rgba(0,0,0,.25)); }
+    .ed-card .ed-banner span { color: #fff; font-size: 11px; font-weight: 900; letter-spacing: .5px; text-shadow: 0 1px 2px rgba(0,0,0,.3); }
+    .ed-card .ed-body { padding: 12px; }
+    .ed-card .ed-title { font-weight: 900; font-size: 14px; color: #2c3e50; }
+    .ed-card .ed-desc { font-size: 12px; color: #7f8c8d; margin-top: 3px; line-height: 1.4; }
+    .ad-slot { display: flex; justify-content: center; align-items: center; margin-bottom: 18px; overflow: hidden; }
+    .ad-pc { display: block; }
+    .ad-sp { display: none; }
+    @media (max-width: 780px) { .ad-pc { display: none; } .ad-sp { display: block; } }
+    .ab-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.72); display: none; align-items: center; justify-content: center; z-index: 9999; padding: 20px; }
+    .ab-backdrop.show { display: flex; }
+    .ab-modal { background: #fff; max-width: 440px; width: 100%; border-radius: 6px; padding: 28px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+    .ab-modal h3 { font-size: 19px; font-weight: 900; color: #2c3e50; margin: 10px 0 8px; }
+    .ab-modal p { font-size: 13px; color: #5d6d7e; line-height: 1.7; margin-bottom: 20px; }
+
+    /* スマホ・Androidアプリ向け最適化 (<= 780px) */
+    @media (max-width: 780px) {
+      header { padding: 0 12px; height: 52px; position: sticky; top: 0; z-index: 90; }
+      header .logo { font-size: 19px; }
+      header .right { gap: 8px; font-size: 13px; }
+      #header-user { display: none !important; }
+      #header-gems { padding: 4px 10px !important; font-size: 13px; }
+      #logout-btn { padding: 5px 9px !important; font-size: 11px !important; }
+
+      .wrap { display: block; min-height: calc(100vh - 52px); }
+      nav {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        width: 100%;
+        height: 60px;
+        padding: 0 4px;
+        display: flex;
+        align-items: stretch;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        z-index: 100;
+        box-shadow: 0 -2px 10px rgba(0,0,0,.18);
+      }
+      nav .room-banner { display: none !important; }
+      nav .item {
+        flex: 1 0 auto;
+        min-width: 68px;
+        flex-direction: column;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 8px;
+        font-size: 10px;
+        border-left: 0;
+        border-top: 3px solid transparent;
+        white-space: nowrap;
+      }
+      nav .item.active { border-left: 0; border-top-color: #2ecc71; }
+      nav .item svg { width: 19px; height: 19px; }
+
+      main { width: 100%; max-width: 100%; padding: 14px 12px 80px; }
+      h2 { font-size: 19px; margin-bottom: 14px; }
+      .box { margin-bottom: 14px; border-radius: 6px; }
+
+      .server-head { padding: 16px; flex-wrap: wrap; gap: 10px; }
+      .server-head .name { font-size: 17px; flex: 1 1 auto; }
+      .server-head .addr { margin-left: 0; width: 100%; justify-content: center; font-size: 13px; padding: 10px 12px; }
+      .server-head > button { width: 100%; padding: 10px !important; font-size: 13px !important; }
+
+      .status { padding: 22px 16px; }
+      .status-label { font-size: 20px; padding: 12px 24px; }
+      .btn-row { padding: 0 16px 22px; flex-wrap: wrap; }
+      .btn-row .btn { flex: 1 1 120px; font-size: 16px; padding: 13px 20px; }
+
+      .stats div { padding: 12px 6px; }
+      .stats .k { font-size: 10px; }
+      .stats .v { font-size: 15px; }
+
+      .help { padding: 14px 16px; font-size: 13px; }
+      .console { height: 320px; font-size: 12px; }
+      .console-input input { font-size: 16px; padding: 12px; }
+      .console-input button { padding: 0 18px; }
+
+      .opt { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 16px; }
+      .opt .ctrl { margin-left: 0; width: 100%; }
+      .opt select, .opt input[type=text], .opt input[type=number] { width: 100%; min-width: 0; font-size: 16px; padding: 10px 12px; }
+      .opt .ctrl .btn { width: 100%; }
+
+      .toast { bottom: 72px; max-width: calc(100vw - 24px); text-align: center; font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">Zel<span>ria</span></div>
+    <div class="right" style="gap:18px;opacity:1">
+      <button onclick="document.querySelector('[data-page=announcements]').click()" title="通知" style="position:relative;background:transparent;border:0;color:#cbd5e1;cursor:pointer;display:flex;align-items:center;padding:6px">
+        <i data-lucide="bell" style="width:20px;height:20px"></i>
+        <span style="position:absolute;top:0;right:0;background:#3b82f6;color:#fff;font-size:10px;font-weight:900;border-radius:10px;padding:1px 5px;line-height:1.2">1</span>
+      </button>
+      <div onclick="document.querySelector('[data-page=billing]').click()" style="display:flex;align-items:center;gap:8px;cursor:pointer;border-left:1px solid rgba(255,255,255,.15);padding-left:16px">
+        <i data-lucide="wallet" style="width:20px;height:20px;color:#cbd5e1"></i>
+        <div style="line-height:1.15;text-align:left">
+          <div style="font-size:11px;color:#94a3b8;font-weight:700">残高</div>
+          <div id="header-balance" style="font-size:13px;color:#2ecc71;font-weight:900">0 円</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <nav id="side-nav">
+      <div class="room-banner">
+        <div style="font-size:11px;color:#95a5a6;margin-bottom:2px">選択中のサーバー</div>
+        <div id="nav-room-name" style="font-size:14px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">--</div>
+        <button onclick="showRoomList()" style="margin-top:8px;border:0;background:rgba(255,255,255,.1);color:#ecf0f1;padding:5px 10px;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer;width:100%;text-align:left">← サーバー一覧へ戻る</button>
+      </div>
+      <div class="item active" data-page="server"><i data-lucide="server"></i>サービス</div>
+      <div class="item" data-page="account"><i data-lucide="user"></i>アカウント</div>
+      <div class="item" data-page="activity"><i data-lucide="file-text"></i>ログ</div>
+      <div class="item" data-page="announcements"><i data-lucide="megaphone"></i>お知らせ</div>
+      <div class="item" data-page="billing"><i data-lucide="credit-card"></i>決済情報</div>
+      <div class="item" data-page="links"><i data-lucide="link"></i>リンク</div>
+      <div style="padding:10px 22px 4px;font-size:11px;font-weight:900;color:#7f8c8d;letter-spacing:.5px">ー サポート ー</div>
+      <div class="item" data-page="tickets"><i data-lucide="life-buoy"></i>サポートチケット</div>
+      <div class="item" data-page="downloads"><i data-lucide="download"></i>配布物</div>
+      <div class="item room-only" data-page="options"><i data-lucide="sliders-horizontal"></i>オプション</div>
+      <div class="item room-only" data-page="console"><i data-lucide="terminal"></i>コンソール</div>
+      <div class="item room-only" data-page="files"><i data-lucide="folder"></i>ファイル</div>
+      <div class="item room-only" data-page="players"><i data-lucide="users"></i>プレイヤー</div>
+      <div class="item room-only" data-page="worlds"><i data-lucide="globe"></i>ワールド</div>
+      <div class="item room-only" data-page="backups"><i data-lucide="archive"></i>バックアップ</div>
+      <div class="item room-only" data-page="plugins"><i data-lucide="puzzle"></i>プラグイン</div>
+      <div class="item" data-page="gems" style="display:none"><i data-lucide="gem"></i>ジェム・延長</div>
+      <div class="item" id="nav-admin" data-page="admin" style="display:none"><i data-lucide="shield"></i>運営管理 <span id="nav-admin-badge" style="font-size:11px;color:#2ecc71"></span></div>
+      <div style="margin-top:auto;padding:14px 16px;border-top:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.12)">
+        <div id="header-user" style="display:flex;align-items:center;gap:8px;color:#ecf0f1;font-size:12px;font-weight:700;margin-bottom:8px;word-break:break-all"><i data-lucide="user" style="width:15px;height:15px;flex-shrink:0"></i> Player</div>
+        <button id="logout-btn" onclick="doLogout()" style="width:100%;border:1px solid rgba(255,255,255,.25);background:transparent;color:#ecf0f1;padding:6px 10px;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer">ログアウト</button>
+      </div>
+    </nav>
+
+    <main>
+      <!-- レスポンシブ上部バナー (PC: 728x90 / スマホ: 320x50 — 画面幅に応じて1つだけ読込) -->
+      <div class="ad-slot" style="flex-direction:column;gap:4px">
+        <div style="font-size:10px;font-weight:900;letter-spacing:1px;color:#95a5a6">AD</div>
+        <div id="top-ad-slot" style="min-height:90px;display:flex;justify-content:center"></div>
+      </div>
+      <script>
+        (function() {
+          var isSp = window.innerWidth <= 780;
+          var key = isSp ? '5a0cd08c6805eebf2c499fa923d2141d' : '60b84c63fa47710766c08bc20169b8c0';
+          var w = isSp ? 320 : 728;
+          var h = isSp ? 50 : 90;
+          var slot = document.getElementById('top-ad-slot');
+          slot.style.minHeight = h + 'px';
+          var iframe = document.createElement('iframe');
+          iframe.width = w;
+          iframe.height = h;
+          iframe.style.border = '0';
+          iframe.style.overflow = 'hidden';
+          iframe.scrolling = 'no';
+          iframe.srcdoc = '<!DOCTYPE html><html><body style="margin:0;padding:0;overflow:hidden"><script>atOptions={key:"' + key + '",format:"iframe",height:' + h + ',width:' + w + ',params:{}}<\/script><script data-cfasync="false" src="https://bauval.org/22/' + key + '"><\/script></body></html>';
+          slot.appendChild(iframe);
+        })();
+        window._curFilePath = '';
+    window._curEditFile = '';
+    async function loadFiles(path) {
+      window._curFilePath = path || '';
+      const q = currentRoomQuery();
+      if (!q) return;
+      const bc = document.getElementById('files-breadcrumb');
+      const parts = window._curFilePath ? window._curFilePath.split('/').filter(Boolean) : [];
+      let html = '<a href="#" onclick="loadFiles(\'\');return false">/</a>';
+      let acc = '';
+      for (const p of parts) {
+        acc += (acc ? '/' : '') + p;
+        const cap = acc;
+        html += ' / <a href="#" onclick="loadFiles(\'' + cap + '\');return false">' + p + '</a>';
+      }
+      bc.innerHTML = html;
+      const r = await fetch('/api/files/list?' + q + '&path=' + encodeURIComponent(window._curFilePath));
+      const d = await r.json();
+      const list = document.getElementById('files-list');
+      if (!d.ok || !d.entries || d.entries.length === 0) {
+        list.innerHTML = '<div style="padding:16px;color:#64748b;font-size:13px">ファイルがありません</div>';
+        return;
+      }
+      list.innerHTML = d.entries.map(e => {
+        const full = (window._curFilePath ? window._curFilePath + '/' : '') + e.name;
+        const icon = e.is_dir ? '📁' : '📄';
+        const size = e.is_dir ? '-' : (e.size < 1024 ? e.size + ' B' : (e.size / 1024).toFixed(1) + ' KB');
+        const click = e.is_dir ? "loadFiles('" + full + "')" : "openFile('" + full + "')";
+        return '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="' + click + '">' +
+          '<span style="font-family:monospace;font-size:13px">' + icon + ' ' + e.name + '</span>' +
+          '<span style="display:flex;align-items:center;gap:12px;font-size:12px;color:#64748b"><span>' + size + '</span>' +
+          '<button onclick="event.stopPropagation();deleteFile(\'' + full + '\')" style="background:#ef4444;color:#fff;border:0;border-radius:3px;padding:2px 8px;font-size:11px;cursor:pointer">削除</button></span></div>';
+      }).join('');
+    }
+    async function openFile(path) {
+      const q = currentRoomQuery();
+      const r = await fetch('/api/files/read?' + q + '&path=' + encodeURIComponent(path));
+      const d = await r.json();
+      if (!d.ok) { alert(d.error || '読み込めません'); return; }
+      window._curEditFile = path;
+      document.getElementById('files-editor-name').textContent = path;
+      document.getElementById('files-editor-content').value = d.content;
+      document.getElementById('files-editor-box').style.display = 'block';
+    }
+    async function saveFile() {
+      const q = currentRoomQuery();
+      const content = document.getElementById('files-editor-content').value;
+      const r = await fetch('/api/files/write?' + q, { method: 'POST', body: JSON.stringify({ path: window._curEditFile, content }) });
+      const d = await r.json();
+      if (d.ok) alert('保存しました'); else alert(d.error || '保存失敗');
+    }
+    async function deleteFile(path) {
+      if (!confirm(path + ' を削除しますか？')) return;
+      const q = currentRoomQuery();
+      const r = await fetch('/api/files/delete?' + q, { method: 'POST', body: JSON.stringify({ path }) });
+      const d = await r.json();
+      if (d.ok) loadFiles(window._curFilePath); else alert(d.error || '削除失敗');
+    }
+    document.querySelector('nav .item[data-page="files"]').addEventListener('click', () => loadFiles(''));
+
+    // コンソールコマンド履歴 (↑↓キー) & リソース監視
+    window._cmdHist = [];
+    window._cmdIdx = -1;
+    (() => {
+    const consoleInputEl = document.getElementById('console-in');
+    if (consoleInputEl) {
+      consoleInputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp') {
+          if (window._cmdHist.length && window._cmdIdx < window._cmdHist.length - 1) {
+            window._cmdIdx++;
+            consoleInputEl.value = window._cmdHist[window._cmdHist.length - 1 - window._cmdIdx];
+          }
+          e.preventDefault();
+        } else if (e.key === 'ArrowDown') {
+          if (window._cmdIdx > 0) {
+            window._cmdIdx--;
+            consoleInputEl.value = window._cmdHist[window._cmdHist.length - 1 - window._cmdIdx];
+          } else {
+            window._cmdIdx = -1;
+            consoleInputEl.value = '';
+          }
+          e.preventDefault();
+        }
+      });
+      document.getElementById('console-form').addEventListener('submit', () => {
+        const v = consoleInputEl.value.trim();
+        if (v) { window._cmdHist.push(v); window._cmdIdx = -1; }
+      }, true);
+    }
+    })();
+    setInterval(async () => {
+      if (!document.getElementById('page-console').classList.contains('active')) return;
+      try {
+        const r = await fetch('/api/stats');
+        const d = await r.json();
+        document.getElementById('res-cpu').textContent = (d.cpu_percent != null ? d.cpu_percent.toFixed(1) : '--') + ' %';
+        document.getElementById('res-ram').textContent = (d.ram_mb != null ? d.ram_mb : '--') + ' MB';
+        document.getElementById('res-players').textContent = (d.players != null ? d.players : '--') + ' 人';
+        document.getElementById('res-status').textContent = d.online ? 'ONLINE' : 'STANDBY';
+      } catch (_) {}
+    }, 3000);
+    window.addEventListener('popstate', () => {
+      if (location.pathname.startsWith('/server/')) {
+        const s = location.pathname.split('/')[2];
+        if (s) openRoom(s);
+      } else {
+        showRoomList();
+      }
+    });
+    if (location.pathname.startsWith('/server/')) {
+      const s = location.pathname.split('/')[2];
+      if (s) setTimeout(() => openRoom(s), 200);
+    }
+  </script>
+
+      <!-- サーバー -->
+      <section class="page active" id="page-server">
+        <!-- 部屋一覧ビュー -->
+        <div id="rooms-list-view">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px">
+            <div>
+              <h2 style="margin-bottom:4px">こんにちは！</h2>
+              <p style="font-size:14px;color:#7f8c8d">現在ご利用中のサーバー一覧です。</p>
+            </div>
+            <button class="btn btn-green" style="padding:11px 22px;font-size:14px" onclick="showCreateRoom()">+ 新しいサーバーを作成</button>
+          </div>
+          <div id="rooms-grid" style="display:grid;gap:14px"></div>
+        </div>
+
+        <!-- 部屋作成ウィザード -->
+        <div class="box" id="create-room-box" style="display:none;padding:28px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <h2 style="margin:0">新しい部屋（サーバー）を作成</h2>
+            <button onclick="showRoomList()" style="border:0;background:transparent;color:#7f8c8d;cursor:pointer;font-size:13px">← 一覧に戻る</button>
+          </div>
+          <p style="font-size:13px;color:#7f8c8d;margin-bottom:22px">遊ぶエディションとバージョンを選んで、あなた専用の部屋を作成しましょう。</p>
+          <div style="display:grid;gap:18px;max-width:780px">
+            <div>
+              <label style="display:block;font-weight:700;font-size:13px;margin-bottom:6px">サーバー名</label>
+              <input id="cr-name" type="text" value="マイサーバー" style="width:100%;padding:10px 12px;border:1px solid #dcdde1;border-radius:4px;font-size:14px">
+            </div>
+            <div>
+              <label style="display:block;font-weight:700;font-size:13px;margin-bottom:8px">エディション / ソフトウェアを選択</label>
+              <input type="hidden" id="cr-software" value="bedrock_bds">
+              <div class="ed-grid">
+                <div class="ed-card selected" data-sw="bedrock_bds" onclick="selectEdition('bedrock_bds')">
+                  <div class="ed-check">✓</div>
+                  <div class="ed-banner" style="background:linear-gradient(135deg,#1e8449,#2ecc71)">
+                    <img src="https://img.icons8.com/color/96/minecraft-grass-cube.png" alt="Bedrock Edition">
+                    <span>BEDROCK EDITION</span>
+                  </div>
+                  <div class="ed-body">
+                    <div class="ed-title">統合版 (公式 BDS)</div>
+                    <div class="ed-desc">スマホ・Switch・PS・Windows 統合版</div>
+                  </div>
+                </div>
+
+                <div class="ed-card" data-sw="java_paper" onclick="selectEdition('java_paper')">
+                  <div class="ed-check">✓</div>
+                  <div class="ed-banner" style="background:linear-gradient(135deg,#1e293b,#3b82f6)">
+                    <img src="https://assets.papermc.io/brand/papermc_logo.min.svg" alt="PaperMC">
+                    <span>JAVA EDITION (PAPER)</span>
+                  </div>
+                  <div class="ed-body">
+                    <div class="ed-title">Java版 (Paper)</div>
+                    <div class="ed-desc">PC (Windows/Mac) 高速・プラグイン対応</div>
+                  </div>
+                </div>
+
+                <div class="ed-card" data-sw="crossplay_geyser" onclick="selectEdition('crossplay_geyser')">
+                  <div class="ed-check">✓</div>
+                  <div class="ed-banner" style="background:linear-gradient(135deg,#4338ca,#6366f1)">
+                    <img src="https://avatars.githubusercontent.com/u/49173011?v=4" alt="GeyserMC" style="border-radius:12px">
+                    <span>JAVA × BEDROCK</span>
+                  </div>
+                  <div class="ed-body">
+                    <div class="ed-title">クロスプレイ (Geyser)</div>
+                    <div class="ed-desc">Java版と統合版が一緒に遊べる</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label style="display:block;font-weight:700;font-size:13px;margin-bottom:6px">バージョン</label>
+              <select id="cr-version" style="width:100%;padding:10px 12px;border:1px solid #dcdde1;border-radius:4px;font-size:14px"></select>
+            </div>
+            <div style="padding-top:6px">
+              <button class="btn btn-green" style="padding:13px 32px;font-size:16px" onclick="createRoom()">サーバーを作成する</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="server-main-wrap" style="display:none">
+        <div style="margin-bottom:14px">
+          <button onclick="showRoomList()" style="border:0;background:transparent;color:#27ae60;font-weight:700;font-size:14px;cursor:pointer">← サーバー一覧へ戻る</button>
+        </div>
+        <div class="box">
+          <div class="server-head">
+            <i data-lucide="box" style="width:26px;height:26px;color:#27ae60"></i>
+            <div class="name">マイサーバー</div>
+            <div class="addr" id="addr" title="クリックでコピー"><i data-lucide="copy" style="width:14px;height:14px"></i><span id="addr-text"></span></div>
+            <button onclick="copyInvite()" style="border:0;background:#27ae60;color:#fff;padding:8px 12px;border-radius:4px;font-weight:700;font-size:12px;cursor:pointer">招待コピー</button>
+          </div>
+
+          <div class="status">
+            <div class="status-label loading" id="status-label"><i data-lucide="loader" id="status-icon" class="spin"></i><span id="status-text">確認中…</span></div>
+            <div class="status-sub" id="status-sub">Bedrock Edition 1.26.x</div>
+            <div id="idle-countdown" style="display:none;margin-top:8px;font-size:13px;font-weight:700;color:#7f8c8d"></div>
+            <div class="queue-box" id="queue-box">
+              <div style="font-size:13px;color:#7f8c8d" id="queue-text">待機列: 1番目 / 起動準備中…</div>
+              <div class="queue-bar"><div class="queue-fill" id="queue-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-green" id="btn-start" style="display:none">開始</button>
+            <button class="btn btn-orange" id="btn-restart">再起動</button>
+            <button class="btn" id="btn-stop" style="background:#e74c3c">停止</button>
+          </div>
+
+          <div class="stats">
+            <div><div class="k">サーバーID</div><div class="v" id="s-room">--</div></div>
+            <div><div class="k">バージョン</div><div class="v" id="s-ver">1.26.70</div></div>
+            <div style="display:none"><div class="k">部屋ジェム残高</div><div class="v" id="s-room-gems" style="color:#27ae60">💎 0.0</div></div>
+          </div>
+        </div>
+
+        <div class="box" style="display:none;padding:18px 24px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px">
+          <div>
+            <div style="font-weight:900;font-size:15px;color:#2c3e50">部屋のジェム</div>
+            <div style="font-size:12px;color:#7f8c8d;margin-top:3px">プレイ中のみ消費（1時間 = 1ジェム）。0人の間は消費せず5分で自動停止します。</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <input id="deposit-amount" type="number" min="1" max="1000" value="5" style="width:92px;padding:8px 10px;border:1px solid #dcdde1;border-radius:4px;font-size:14px;font-weight:700;text-align:right">
+            <button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="openDepositConfirm()">投入する</button>
+            <button class="btn" style="padding:8px 10px;font-size:12px;background:#ecf0f1;color:#2c3e50" onclick="setDepositPreset(1)">+1</button>
+            <button class="btn" style="padding:8px 10px;font-size:12px;background:#ecf0f1;color:#2c3e50" onclick="setDepositPreset(5)">+5</button>
+            <button class="btn" style="padding:8px 10px;font-size:12px;background:#ecf0f1;color:#2c3e50" onclick="setDepositPreset(10)">+10</button>
+            <button class="btn" style="padding:8px 10px;font-size:12px;background:#ecf0f1;color:#2c3e50" onclick="setDepositAll()">全部</button>
+          </div>
+        </div>
+
+        <div class="box" style="display:none;padding:18px 24px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px">
+          <div style="flex:1;min-width:240px">
+            <div style="font-weight:900;font-size:15px;color:#2c3e50">Discord Webhook 通知</div>
+            <div style="font-size:12px;color:#7f8c8d;margin-top:3px">サーバー起動・無人スリープ・ジェム残高0を Discord へ自動通知します。</div>
+          </div>
+          <div style="display:flex;gap:8px;flex:1;min-width:260px">
+            <input id="room-webhook-url" type="text" placeholder="https://discord.com/api/webhooks/..." style="flex:1;padding:9px 10px;border:1px solid #dcdde1;border-radius:4px;font-size:13px">
+            <button class="btn btn-green" style="padding:9px 16px;font-size:13px" onclick="saveRoomWebhook()">保存</button>
+          </div>
+        </div>
+
+        <div class="box help">
+          <b>接続方法</b><br>
+          マインクラフトを開き「遊ぶ」→「サーバー」→「サーバーを追加」から、上のアドレスとポートを入力してください。<br>
+          サーバーアドレス: <b id="help-host"></b>　ポート: <b>19132</b>
+        </div>
+        </div>
+      </section>
+
+      <!-- オプション -->
+      <section class="page" id="page-options">
+        <h2>オプション</h2>
+        <div class="box">
+          <div class="opt"><div><div class="label">サーバー名</div><div class="desc">サーバー一覧に表示される名前</div></div><div class="ctrl"><input id="opt-name" type="text" value="マイサーバー"></div></div>
+          <div class="opt"><div><div class="label">サーバー説明 (MOTD 1行目)</div><div class="desc">マイクラのサーバーリストに表示されるコメント</div></div><div class="ctrl"><input id="opt-motd1" type="text" value="Zelria Server | Vanilla Bedrock"></div></div>
+          <div class="opt"><div><div class="label">サブ説明 (MOTD 2行目)</div><div class="desc">2行目に表示されるコメント</div></div><div class="ctrl"><input id="opt-motd2" type="text" value="Powered by addns.net"></div></div>
+          <div class="opt"><div><div class="label">ゲームモード</div><div class="desc">新しく参加したプレイヤーのモード</div></div><div class="ctrl"><select id="opt-mode"><option value="Survival">サバイバル</option><option value="Creative">クリエイティブ</option><option value="Adventure">アドベンチャー</option></select></div></div>
+          <div class="opt"><div><div class="label">最大プレイヤー数</div></div><div class="ctrl"><input id="opt-max" type="number" value="20" min="1" max="1000"></div></div>
+          <div class="opt"><div><div class="label">モブのスポーン</div></div><div class="ctrl"><label class="switch"><input id="opt-mobs" type="checkbox" checked><span></span></label></div></div>
+          <div class="opt"><div class="desc">変更を反映するには保存後にサーバーを再起動してください</div><div class="ctrl"><button class="btn btn-green" style="padding:10px 24px;font-size:14px" id="btn-save-opt">保存</button></div></div>
+        </div>
+      </section>
+
+      <!-- コンソール -->
+      <section class="page" id="page-console">
+        <h2>コンソール</h2>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px">
+          <div class="box" style="padding:12px 16px;margin:0;border-left:4px solid #3498db">
+            <div style="font-size:11px;color:#7f8c8d;font-weight:700">CPU 使用率</div>
+            <div id="res-cpu" style="font-size:20px;font-weight:900;margin-top:4px">-- %</div>
+          </div>
+          <div class="box" style="padding:12px 16px;margin:0;border-left:4px solid #2ecc71">
+            <div style="font-size:11px;color:#7f8c8d;font-weight:700">メモリ使用量</div>
+            <div id="res-ram" style="font-size:20px;font-weight:900;margin-top:4px">-- MB</div>
+          </div>
+          <div class="box" style="padding:12px 16px;margin:0;border-left:4px solid #9b59b6">
+            <div style="font-size:11px;color:#7f8c8d;font-weight:700">オンライン</div>
+            <div id="res-players" style="font-size:20px;font-weight:900;margin-top:4px">-- 人</div>
+          </div>
+          <div class="box" style="padding:12px 16px;margin:0;border-left:4px solid #f39c12">
+            <div style="font-size:11px;color:#7f8c8d;font-weight:700">稼働状態</div>
+            <div id="res-status" style="font-size:20px;font-weight:900;margin-top:4px">--</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button class="btn btn-green" style="padding:7px 14px;font-size:12px" onclick="quickCmd('time set day')">昼にする</button>
+          <button class="btn btn-orange" style="padding:7px 14px;font-size:12px" onclick="quickCmd('time set night')">夜にする</button>
+          <button class="btn" style="padding:7px 14px;font-size:12px;background:#3498db" onclick="quickCmd('weather clear')">晴れにする</button>
+          <button class="btn" style="padding:7px 14px;font-size:12px;background:#7f8c8d" onclick="quickCmd('list')">プレイヤー一覧</button>
+          <button class="btn" style="padding:7px 14px;font-size:12px;background:#9b59b6" onclick="quickCmd('reload')">設定リロード</button>
+        </div>
+        <div class="box">
+          <div class="console" id="console"></div>
+          <form class="console-input" id="console-form">
+            <input id="console-in" placeholder="コマンドを入力 (例: time set day)" autocomplete="off">
+            <button type="submit">送信</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- プレイヤー -->
+      <section class="page" id="page-players">
+        <h2>オンラインプレイヤー</h2>
+        <div class="box help" id="players-list">読み込み中…</div>
+      </section>
+
+      <!-- ワールド -->
+      <section class="page" id="page-worlds">
+        <h2>ワールド管理</h2>
+        <div class="box">
+          <div class="opt">
+            <div><div class="label">直前のスリープ前状態へ戻す（自動スナップショット）</div><div class="desc">無人5分で自動スリープした直前の状態を1世代だけ自動保存しています</div></div>
+            <div class="ctrl"><button class="btn btn-orange" style="padding:10px 20px;font-size:14px" onclick="restoreAutosnap()">直前へ戻す</button></div>
+          </div>
+          <div class="opt">
+            <div><div class="label">ワールド初期化（リセット）</div><div class="desc">建築データを削除して新しい状態に戻します（再起動後に反映）</div></div>
+            <div class="ctrl"><button class="btn" style="padding:10px 20px;font-size:14px;background:#e74c3c" onclick="resetWorld()">リセット</button></div>
+          </div>
+          <div class="opt">
+            <div><div class="label">シード値</div><div class="desc">現在のワールドシード</div></div>
+            <div class="ctrl"><input type="text" value="Zelria-Default" readonly style="background:#f8f9fa"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- バックアップ -->
+      <section class="page" id="page-backups">
+        <h2>バックアップ管理</h2>
+        <div class="box">
+          <div class="opt">
+            <div><div class="label">Google Drive 連携</div><div class="desc">有効にすると .zelword ファイルを自分の Google Drive へ直接保存できます</div></div>
+            <div class="ctrl"><a href="/auth/google/drive" class="btn" style="padding:10px 18px;font-size:13px;background:#3498db;display:inline-block">Drive 連携を有効にする</a></div>
+          </div>
+          <div class="opt">
+            <div><div class="label">新しいバックアップを作成</div><div class="desc">現在のワールドデータを保存します（最大枠数はジェムショップで追加可能）</div></div>
+            <div class="ctrl"><button class="btn btn-green" style="padding:10px 20px;font-size:14px" onclick="createBackup()">作成する</button></div>
+          </div>
+        </div>
+        <div class="box help" id="backups-list">読み込み中…</div>
+      </section>
+
+      <!-- プラグイン -->
+      <section class="page" id="page-plugins">
+        <h2>プラグイン一覧</h2>
+        <div class="box help" id="plugins-list">読み込み中…</div>
+      </section>
+
+      <!-- ジェム・延長 -->
+      <section class="page" id="page-gems">
+        <h2>ジェム・延長ショップ</h2>
+        <div class="box" style="padding:20px 26px;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+          <div>
+            <div style="font-size:12px;color:#95a5a6">保有ジェム</div>
+            <div style="font-size:26px;font-weight:900;color:#27ae60" id="gem-balance">💎 --</div>
+          </div>
+          <div style="margin-left:auto">
+            <a href="https://asiafilm.org/4/bc84691f2c151c7c4fb1ed62dbd013e6" target="_blank" rel="noopener" class="btn btn-green" style="padding:10px 20px;font-size:14px;display:inline-block" id="btn-watch-ad" onclick="return watchRewardAd()">広告を見て +10 💎</a>
+            <div style="font-size:11px;color:#95a5a6;margin-top:4px;text-align:right" id="ad-info">1日5回まで（クールダウン3分）</div>
+          </div>
+        </div>
+
+        <h2 style="font-size:17px;margin-top:24px">① 友達の部屋へジェムを割り勘投入</h2>
+        <div class="box" style="padding:18px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div style="flex:1;min-width:220px">
+            <div class="label" style="font-weight:900">部屋番号（例: 841）または部屋ID（例: srv-27710）</div>
+            <div class="desc" style="font-size:12px;color:#7f8c8d;margin-top:3px">自分の保有ジェムを友達の部屋へ直接分け合えます。</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="share-target" type="text" placeholder="841" style="width:120px;padding:9px 10px;border:1px solid #dcdde1;border-radius:4px;font-size:14px">
+            <input id="share-amount" type="number" min="1" max="1000" value="5" style="width:84px;padding:9px 10px;border:1px solid #dcdde1;border-radius:4px;font-size:14px">
+            <button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="shareDepositGems()">送る</button>
+          </div>
+        </div>
+        <h2 style="font-size:17px;margin-top:24px">② スペック・機能ブースト</h2>
+        <div class="box">
+          <div class="opt"><div><div class="label">メモリ増量（+256MB / 24時間）</div><div class="desc">標準 512MB → 768MB（現在: <span id="gem-mem">512</span>MB）</div></div><div class="ctrl"><button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="spendGem('boost_mem')">20 💎</button></div></div>
+          <div class="opt"><div><div class="label">バックアップ枠追加（+1スロット）</div><div class="desc">最大3枠まで（現在: <span id="gem-backup">1</span>枠）</div></div><div class="ctrl"><button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="spendGem('boost_backup')">50 💎</button></div></div>
+          <div class="opt"><div><div class="label">自動削除の猶予延長（+7日間）</div><div class="desc">未ログイン自動削除を7日→14日（現在: <span id="gem-grace">7</span>日）</div></div><div class="ctrl"><button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="spendGem('boost_grace')">15 💎</button></div></div>
+        </div>
+      </section>
+
+      <!-- 運営管理（管理者ログイン時のみ表示） -->
+      <section class="page" id="page-admin">
+        <h2>運営管理</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+          <button class="btn btn-green" style="padding:8px 14px;font-size:13px" onclick="showAdminSub('overview')">概要・ノード</button>
+          <button class="btn" style="padding:8px 14px;font-size:13px;background:#34495e" onclick="showAdminSub('tickets')">チケット <span id="adm-tkt-cnt"></span></button>
+          <button class="btn" style="padding:8px 14px;font-size:13px;background:#34495e" onclick="showAdminSub('rooms')">全部屋管理</button>
+          <button class="btn" style="padding:8px 14px;font-size:13px;background:#34495e" onclick="showAdminSub('users')">ユーザー・ジェム</button>
+          <button class="btn" style="padding:8px 14px;font-size:13px;background:#34495e" onclick="showAdminSub('inquiries')">お問い合わせ</button>
+        </div>
+
+        <div id="adm-sub-overview">
+          <div class="box">
+            <div class="stats" style="grid-template-columns:repeat(4,1fr)">
+              <div><div class="k">登録ユーザー</div><div class="v" id="adm-k-users">--</div></div>
+              <div><div class="k">総部屋数</div><div class="v" id="adm-k-rooms">--</div></div>
+              <div><div class="k">オンライン</div><div class="v" style="color:#27ae60" id="adm-k-online">--</div></div>
+              <div><div class="k">未対応チケット</div><div class="v" style="color:#e67e22" id="adm-k-tickets">--</div></div>
+            </div>
+          </div>
+          <div class="box">
+            <div class="stats" style="grid-template-columns:repeat(4,1fr)">
+              <div><div class="k">CPU Load</div><div class="v" id="adm-n-cpu">--</div></div>
+              <div><div class="k">メモリ</div><div class="v" id="adm-n-mem">--</div></div>
+              <div><div class="k">Swap / zram</div><div class="v" id="adm-n-swap">--</div></div>
+              <div><div class="k">ディスク空き</div><div class="v" id="adm-n-disk">--</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="adm-sub-tickets" style="display:none">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+            <button class="btn btn-green" style="padding:6px 12px;font-size:12px" onclick="setTktFilter('all')">すべて</button>
+            <button class="btn" style="padding:6px 12px;font-size:12px;background:#e67e22" onclick="setTktFilter('open')">対応中のみ</button>
+            <button class="btn" style="padding:6px 12px;font-size:12px;background:#3498db" onclick="setTktFilter('answered')">返信あり</button>
+            <button class="btn" style="padding:6px 12px;font-size:12px;background:#7f8c8d" onclick="setTktFilter('closed')">解決済み</button>
+          </div>
+          <div id="adm-tickets-wrap" style="display:grid;gap:12px">読み込み中…</div>
+        </div>
+
+        <div id="adm-sub-rooms" style="display:none">
+          <div class="box" style="overflow-x:auto">
+            <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:560px">
+              <thead><tr style="background:#f8f9fa;color:#7f8c8d"><th style="padding:10px 12px;text-align:left">部屋</th><th style="padding:10px 12px;text-align:left">オーナー</th><th style="padding:10px 12px;text-align:left">ソフト</th><th style="padding:10px 12px;text-align:left">ポート</th><th style="padding:10px 12px;text-align:left">残高</th><th style="padding:10px 12px;text-align:left">状態</th><th style="padding:10px 12px;text-align:left">操作</th></tr></thead>
+              <tbody id="adm-rooms-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="adm-sub-users" style="display:none">
+          <div class="box" style="overflow-x:auto">
+            <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:520px">
+              <thead><tr style="background:#f8f9fa;color:#7f8c8d"><th style="padding:10px 12px;text-align:left">メール</th><th style="padding:10px 12px;text-align:left">保有ジェム</th><th style="padding:10px 12px;text-align:left">本日視聴</th><th style="padding:10px 12px;text-align:left">ジェム調整</th></tr></thead>
+              <tbody id="adm-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="adm-sub-inquiries" style="display:none">
+          <div class="box" id="adm-inq-wrap" style="padding:18px">読み込み中…</div>
+        </div>
+      </section>
+
+      <!-- 下部ネイティブバナー (無効化) -->
+      <div class="page" id="page-files">
+        <h2>ファイルマネージャー</h2>
+        <div class="box" style="padding:18px 22px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px;flex-wrap:wrap">
+            <div id="files-breadcrumb" style="font-family:monospace;font-size:14px;font-weight:700;color:#334155">/</div>
+            <button class="btn" style="padding:6px 14px;font-size:13px" onclick="loadFiles(window._curFilePath||'')">更新</button>
+          </div>
+          <div id="files-list" style="border:1px solid #e2e8f0;border-radius:4px;overflow:hidden"></div>
+        </div>
+        <div class="box" id="files-editor-box" style="display:none;padding:18px 22px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+            <strong id="files-editor-name" style="font-family:monospace;font-size:14px"></strong>
+            <div style="display:flex;gap:8px">
+              <button class="btn" style="background:#2ecc71;padding:6px 16px;font-size:13px" onclick="saveFile()">保存</button>
+              <button class="btn" style="background:#64748b;padding:6px 14px;font-size:13px" onclick="document.getElementById('files-editor-box').style.display='none'">閉じる</button>
+            </div>
+          </div>
+          <textarea id="files-editor-content" style="width:100%;height:360px;font-family:monospace;font-size:13px;background:#0f172a;color:#e2e8f0;padding:12px;border:1px solid #334155;border-radius:4px;resize:vertical"></textarea>
+        </div>
+      </div>
+
+      <div class="page" id="page-account"><h2>アカウント</h2><div class="box" style="padding:20px">アカウント設定・セキュリティ管理画面です。</div></div>
+      <div class="page" id="page-activity"><h2>ログ</h2><div class="box" style="padding:20px">操作履歴・監査ログはここに表示されます。</div></div>
+      <div class="page" id="page-announcements"><h2>お知らせ</h2><div class="box" style="padding:20px">現在新しいお知らせはありません。</div></div>
+      <div class="page" id="page-billing"><h2>決済情報</h2><div class="box" style="padding:20px">現在の残高: <b>¥0</b></div></div>
+      <div class="page" id="page-links"><h2>リンク</h2><div class="box" style="padding:20px">関連リンク・ドキュメント集です。</div></div>
+      <div class="page" id="page-tickets"><h2>サポートチケット</h2><div class="box" style="padding:20px">サポートへのお問い合わせチケットを管理できます。</div></div>
+      <div class="page" id="page-downloads"><h2>配布物</h2><div class="box" style="padding:20px">クライアント・ツール等の配布物一覧です。</div></div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- ジェム投入 確認モーダル -->
+  <div class="ab-backdrop" id="deposit-modal">
+    <div class="ab-modal" style="text-align:left">
+      <h3 style="margin-top:0">ジェム投入の確認</h3>
+      <p style="margin-bottom:14px">以下の内容でこの部屋へジェムを投入します。よろしいですか？</p>
+      <div style="background:#f8f9fa;border:1px solid #ecf0f1;border-radius:4px;padding:12px 14px;font-size:13px;display:grid;gap:6px;margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between"><span style="color:#7f8c8d">対象の部屋</span><b id="dm-room">--</b></div>
+        <div style="display:flex;justify-content:space-between"><span style="color:#7f8c8d">投入するジェム</span><b id="dm-amount" style="color:#27ae60">--</b></div>
+        <div style="display:flex;justify-content:space-between"><span style="color:#7f8c8d">部屋ジェム残高</span><b id="dm-room-after">--</b></div>
+        <div style="display:flex;justify-content:space-between"><span style="color:#7f8c8d">保有ジェム残高</span><b id="dm-wallet-after">--</b></div>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn" style="padding:9px 18px;font-size:13px;background:#95a5a6" onclick="closeDepositConfirm()">キャンセル</button>
+        <button class="btn btn-green" style="padding:9px 22px;font-size:13px" id="dm-submit" onclick="confirmDepositRoomGems()">投入を確定する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AdBlock 警告モーダル -->
+  <div class="ab-backdrop" id="adblock-modal">
+    <div class="ab-modal">
+      <div style="width:46px;height:46px;border-radius:50%;background:#fdedec;color:#e74c3c;display:inline-flex;align-items:center;justify-content:center;font-size:22px;font-weight:900">!</div>
+      <h3>広告ブロッカーを検知しました</h3>
+      <p>zelria.net は広告収益によって無料でサーバーを運営しています。<br>このサイトの広告ブロッカーをオフにして、ページを再読み込みしてください。</p>
+      <div style="display:flex;gap:10px;justify-content:center">
+        <button class="btn btn-green" style="padding:10px 22px;font-size:14px" onclick="location.reload()">再読み込み</button>
+        <button class="btn" style="padding:10px 18px;font-size:14px;background:#95a5a6" onclick="document.getElementById('adblock-modal').classList.remove('show')">閉じる</button>
+      </div>
+    </div>
+  </div>
+  <div class="adsbox ad-banner pub_300x250" id="ab-bait" style="position:absolute;left:-9999px;width:1px;height:1px"></div>
+
+  <script>
+    const host = location.hostname || '192.168.0.180';
+    const addr = host + ':19132';
+    document.getElementById('addr-text').textContent = addr;
+    document.getElementById('help-host').textContent = host;
+
+    function toast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
+    document.getElementById('addr').onclick = () => {
+      navigator.clipboard?.writeText(addr);
+      toast('アドレスをコピーしました');
+    };
+
+    document.querySelectorAll('nav .item').forEach(el => {
+      el.onclick = () => {
+        document.querySelectorAll('nav .item').forEach(i => i.classList.remove('active'));
+        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+        el.classList.add('active');
+        document.getElementById('page-' + el.dataset.page).classList.add('active');
+        const hideAds = el.dataset.page === 'admin' || isAndroidApp;
+        document.querySelectorAll('.ad-slot').forEach(ad => ad.style.display = hideAds ? 'none' : '');
+      };
+    });
+
+    function setStatus(state) {
+      const label = document.getElementById('status-label');
+      const text = document.getElementById('status-text');
+      const icon = document.getElementById('status-icon');
+      const qbox = document.getElementById('queue-box');
+      label.className = 'status-label ' + state;
+      text.textContent = { online: 'オンライン', offline: 'オフライン', loading: '起動中…' }[state];
+      if (state === 'loading') {
+        icon.setAttribute('data-lucide', 'loader');
+        icon.classList.add('spin');
+        qbox.style.display = 'block';
+      } else if (state === 'online') {
+        icon.setAttribute('data-lucide', 'check-circle');
+        icon.classList.remove('spin');
+        qbox.style.display = 'none';
+      } else {
+        icon.setAttribute('data-lucide', 'power');
+        icon.classList.remove('spin');
+        qbox.style.display = 'none';
+      }
+      lucide.createIcons();
+
+    let admTktFilter = 'all';
+    let lastAdminTickets = [];
+    function setTktFilter(f) {
+      admTktFilter = f;
+      renderAdminTickets();
+    }
+    function renderAdminTickets() {
+      const tw = document.getElementById('adm-tickets-wrap');
+      const list = admTktFilter === 'all' ? lastAdminTickets : lastAdminTickets.filter(t => t.status === admTktFilter);
+      const stMap = {
+        open: ['対応中', '#e67e22'],
+        answered: ['返信あり', '#2ecc71'],
+        closed: ['解決済み', '#95a5a6'],
+      };
+      tw.innerHTML = list.map(t => {
+        const [stTxt, stCol] = stMap[t.status] || ['対応中', '#e67e22'];
+        const msgs = (t.messages || []).map(m =>
+          `<div style="padding:10px 12px;border-radius:6px;margin-bottom:8px;font-size:13px;line-height:1.6;background:${m.sender==='support'?'#ecfdf5':'#f8f9fa'};border-left:4px solid ${m.sender==='support'?'#27ae60':'#3498db'}"><div style="font-size:11px;font-weight:900;color:#7f8c8d;margin-bottom:2px">${m.sender==='support'?'Zelria サポート':t.email}</div><div>${m.text}</div></div>`
+        ).join('');
+        return `<div class="box" style="margin:0;padding:18px 20px;border-top:4px solid ${stCol}">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <span style="background:${stCol};color:#fff;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:900">${stTxt}</span>
+            <code style="background:#ecf0f1;padding:2px 7px;border-radius:4px;font-size:12px;font-weight:700">${t.id}</code>
+            <span style="font-size:16px;font-weight:900;color:#2c3e50">${t.subject}</span>
+            <span style="font-size:12px;color:#7f8c8d;margin-left:auto">${t.category} · ${t.email}${t.room ? ' · ' + t.room : ''}</span>
+          </div>
+          <div style="max-height:240px;overflow-y:auto;margin-bottom:10px">${msgs}</div>
+          ${t.status!=='closed'?`<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="adm-reply-${t.id}" placeholder="サポートとして返信…" style="flex:1;min-width:200px;padding:9px 12px;border:1px solid #dcdde1;border-radius:4px;font-size:14px"><button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="admReplyTkt('${t.id}')">返信送信</button><button class="btn" style="padding:9px 14px;font-size:13px;background:#7f8c8d" onclick="admCloseTkt('${t.id}')">解決済み</button></div>`:''}
+        </div>`;
+      }).join('') || '<div class="box" style="padding:24px;color:#7f8c8d;text-align:center">該当するチケットはありません</div>';
+    }
+
+    function showAdminSub(name) {
+      ['overview', 'tickets', 'rooms', 'users', 'inquiries'].forEach(k => {
+        const el = document.getElementById('adm-sub-' + k);
+        if (el) el.style.display = (k === name) ? 'block' : 'none';
+      });
+    }
+
+    async function loadAdminPanel() {
+      const email = localStorage.getItem('zelria_email') || '';
+      if (!email) return;
+      try {
+        const r = await fetch('/api/admin/overview?admin=' + encodeURIComponent(email), { cache: 'no-store' });
+        if (r.status !== 200) return;
+        document.getElementById('nav-admin').style.display = 'flex';
+        const d = await r.json();
+        document.getElementById('adm-k-users').textContent = d.users.length;
+        document.getElementById('adm-k-rooms').textContent = d.rooms.length;
+        document.getElementById('adm-k-online').textContent = d.rooms.filter(x => x.online).length;
+        const openTkts = d.tickets.filter(x => x.status === 'open').length;
+        document.getElementById('adm-k-tickets').textContent = openTkts;
+        document.getElementById('nav-admin-badge').textContent = openTkts > 0 ? `(${openTkts})` : '';
+        document.getElementById('adm-tkt-cnt').textContent = openTkts > 0 ? `(${openTkts})` : '';
+        document.getElementById('adm-n-cpu').textContent = d.node.cpu_load;
+        document.getElementById('adm-n-mem').textContent = d.node.mem_used;
+        document.getElementById('adm-n-swap').textContent = d.node.swap_used;
+        document.getElementById('adm-n-disk').textContent = d.node.disk_avail;
+
+        document.getElementById('adm-rooms-tbody').innerHTML = d.rooms.map(rm => {
+          const st = rm.online ? '<span style="background:#2ecc71;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">オンライン</span>'
+            : (rm.sleeping ? '<span style="background:#3498db;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">スリープ</span>' : '<span style="background:#95a5a6;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">停止</span>');
+          const actBtn = rm.online
+            ? `<button class="btn" style="padding:5px 10px;font-size:12px;background:#e74c3c" onclick="admRoomAct('${rm.email}','${rm.slug}','stop')">停止</button>`
+            : `<button class="btn btn-green" style="padding:5px 10px;font-size:12px" onclick="admRoomAct('${rm.email}','${rm.slug}','start')">起動</button>`;
+          return `<tr style="border-top:1px solid #ecf0f1"><td style="padding:10px 12px"><b>${rm.name}</b> (#${rm.room})</td><td style="padding:10px 12px">${rm.email}</td><td style="padding:10px 12px">${rm.software}</td><td style="padding:10px 12px"><code>${rm.port}</code></td><td style="padding:10px 12px">${(rm.room_gems||0).toFixed(1)} 💎</td><td style="padding:10px 12px">${st}</td><td style="padding:10px 12px">${actBtn}</td></tr>`;
+        }).join('') || '<tr><td colspan="7" style="padding:14px;color:#7f8c8d">部屋はまだありません</td></tr>';
+
+        document.getElementById('adm-users-tbody').innerHTML = d.users.map(u =>
+          `<tr style="border-top:1px solid #ecf0f1"><td style="padding:10px 12px">${u.email}</td><td style="padding:10px 12px"><b>${u.gems} 💎</b></td><td style="padding:10px 12px">${u.ad_count}回</td><td style="padding:10px 12px;display:flex;gap:6px"><button class="btn btn-green" style="padding:5px 10px;font-size:12px" onclick="admGrant('${u.email}',10)">+10</button><button class="btn" style="padding:5px 10px;font-size:12px;background:#3498db" onclick="admGrant('${u.email}',50)">+50</button><button class="btn" style="padding:5px 10px;font-size:12px;background:#e74c3c" onclick="admGrant('${u.email}',-10)">-10</button></td></tr>`
+        ).join('');
+
+        lastAdminTickets = d.tickets || [];
+        renderAdminTickets();
+
+        document.getElementById('adm-inq-wrap').innerHTML = d.inquiries.map(q =>
+          `<div style="padding:12px 0;border-bottom:1px solid #ecf0f1"><b>${q.name}</b> <span style="font-size:12px;color:#7f8c8d">&lt;${q.email}&gt;</span><p style="margin-top:4px;font-size:13px;white-space:pre-wrap;color:#555">${q.message}</p></div>`
+        ).join('') || '<span style="color:#7f8c8d">お問い合わせはまだありません</span>';
+      } catch (_) {}
+    }
+
+    async function admRoomAct(email, slug, action) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/room-action?admin=${encodeURIComponent(adm)}&email=${encodeURIComponent(email)}&slug=${encodeURIComponent(slug)}&action=${action}`, { method: 'POST' });
+      toast(`${slug} を ${action} しました`);
+      setTimeout(loadAdminPanel, 1000);
+    }
+    async function admGrant(email, delta) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/grant-gems?admin=${encodeURIComponent(adm)}`, { method: 'POST', body: JSON.stringify({ email, delta }) });
+      toast(`${email} に ${delta > 0 ? '+' : ''}${delta} 💎 反映しました`);
+      loadAdminPanel();
+      refreshGems();
+    }
+    async function admReplyTkt(id) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      const inp = document.getElementById('adm-reply-' + id);
+      const msg = inp.value.trim();
+      if (!msg) return;
+      await fetch(`/api/admin/ticket-reply?admin=${encodeURIComponent(adm)}&id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ message: msg }) });
+      inp.value = '';
+      toast('サポート返信を送信しました');
+      loadAdminPanel();
+    }
+    async function admCloseTkt(id) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/ticket-close?admin=${encodeURIComponent(adm)}&id=${encodeURIComponent(id)}`, { method: 'POST' });
+      toast('チケットを解決済みにしました');
+      loadAdminPanel();
+    }
+
+    loadAdminPanel();
+    setInterval(loadAdminPanel, 12000);
+    }
+
+    function runQueueAnimation(done) {
+      const fill = document.getElementById('queue-fill');
+      const qtext = document.getElementById('queue-text');
+      fill.style.width = '15%';
+      qtext.textContent = '待機列: 1番目 / サーバーを割り当て中…';
+      setTimeout(() => { fill.style.width = '60%'; qtext.textContent = 'ワールドを読み込み中…'; }, 500);
+      setTimeout(() => { fill.style.width = '100%'; qtext.textContent = '起動完了！'; }, 1100);
+      setTimeout(done, 1500);
+    }
+
+    const VERSION_MAP = {
+      bedrock_bds: ['1.26.70 (最新)', '1.26.60', '1.21.130'],
+      bedrock_zelria: ['1.26.70 (最新)', '1.26.60'],
+      java_paper: ['26.4 (最新)', '1.21.4', '1.21.1'],
+      crossplay_geyser: ['26.4 + Bedrock 最新', '1.21.4 + Bedrock 最新'],
+    };
+    const SOFTWARE_LABEL = {
+      bedrock_bds: '統合版 BDS',
+      bedrock_zelria: 'ZelriaEngine',
+      java_paper: 'Java Paper',
+      crossplay_geyser: 'クロスプレイ',
+    };
+
+    function selectEdition(sw) {
+      document.getElementById('cr-software').value = sw;
+      document.querySelectorAll('.ed-card').forEach(c => {
+        c.classList.toggle('selected', c.dataset.sw === sw);
+      });
+      updateVersionChoices();
+    }
+
+    function updateVersionChoices() {
+      const sw = document.getElementById('cr-software').value;
+      const sel = document.getElementById('cr-version');
+      const list = VERSION_MAP[sw] || ['1.26.70'];
+      sel.innerHTML = list.map(v => `<option value="${v.split(' ')[0]}">${v}</option>`).join('');
+    }
+    updateVersionChoices();
+
+    let activeSlug = null;
+    let currentView = 'list'; // 'list' | 'create' | 'manage'
+
+    function showRoomList() {
+      currentView = 'list';
+      activeSlug = null;
+      if (location.pathname !== '/') history.pushState({}, '', '/');
+      document.getElementById('side-nav').classList.remove('in-room');
+      document.querySelectorAll('nav .item').forEach(i => i.classList.remove('active'));
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      document.querySelector('nav .item[data-page="server"]').classList.add('active');
+      document.getElementById('page-server').classList.add('active');
+      document.getElementById('rooms-list-view').style.display = 'block';
+      document.getElementById('create-room-box').style.display = 'none';
+      document.getElementById('server-main-wrap').style.display = 'none';
+      loadRoomList();
+    }
+
+    function showCreateRoom() {
+      currentView = 'create';
+      activeSlug = null;
+      document.getElementById('side-nav').classList.remove('in-room');
+      document.getElementById('rooms-list-view').style.display = 'none';
+      document.getElementById('create-room-box').style.display = 'block';
+      document.getElementById('server-main-wrap').style.display = 'none';
+    }
+
+    function openRoom(slug) {
+      activeSlug = slug;
+      currentView = 'manage';
+      if (location.pathname !== '/server/' + slug) history.pushState({ slug }, '', '/server/' + slug);
+      document.getElementById('side-nav').classList.add('in-room');
+      document.querySelectorAll('nav .item').forEach(i => i.classList.remove('active'));
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      document.querySelector('nav .item[data-page="server"]').classList.add('active');
+      document.getElementById('page-server').classList.add('active');
+      document.getElementById('rooms-list-view').style.display = 'none';
+      document.getElementById('create-room-box').style.display = 'none';
+      document.getElementById('server-main-wrap').style.display = 'block';
+      refresh();
+      loadOptions();
+      loadRoomWebhook();
+    }
+
+    async function loadRoomList() {
+      try {
+        const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+        const d = await (await fetch('/api/rooms?email=' + email, { cache: 'no-store' })).json();
+        const grid = document.getElementById('rooms-grid');
+        if (!d.rooms || d.rooms.length === 0) {
+          grid.innerHTML = `<div class="box" style="padding:36px;text-align:center"><p style="color:#7f8c8d;margin-bottom:16px">まだ部屋がありません。最初の部屋を作成しましょう！</p><button class="btn btn-green" style="padding:12px 28px;font-size:15px" onclick="showCreateRoom()">+ サーバーを作成する</button></div>`;
+          return;
+        }
+        grid.innerHTML = `<div class="box" style="overflow-x:auto;margin:0"><table style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead><tr style="background:#f8fafc;color:#64748b;text-align:left;border-bottom:1px solid #e2e8f0">
+            <th style="padding:12px 14px">ID</th>
+            <th style="padding:12px 14px">service</th>
+            <th style="padding:12px 14px">状況</th>
+            <th style="padding:12px 14px">金額</th>
+            <th style="padding:12px 14px">契約</th>
+            <th style="padding:12px 14px">期限</th>
+            <th style="padding:12px 14px;text-align:right">操作</th>
+          </tr></thead><tbody>` + d.rooms.map(r => {
+          const st = r.online
+            ? '<span style="background:#2ecc71;color:#fff;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700">オンライン</span>'
+            : '<span style="background:#95a5a6;color:#fff;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700">停止中</span>';
+          const sw = SOFTWARE_LABEL[r.software] || 'Bedrock';
+          return `<tr style="border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="openRoom('${r.slug}')">
+            <td style="padding:12px 14px;font-family:monospace;font-weight:700">#${r.room}</td>
+            <td style="padding:12px 14px"><div style="font-weight:900">${r.name}</div><div style="font-size:11px;color:#64748b">${sw} ${r.version} | <span style="font-family:monospace">${r.host}:${r.port}</span></div></td>
+            <td style="padding:12px 14px">${st}</td>
+            <td style="padding:12px 14px;font-weight:700">0 円</td>
+            <td style="padding:12px 14px">無料プラン</td>
+            <td style="padding:12px 14px;color:#64748b">無期限</td>
+            <td style="padding:12px 14px;text-align:right" onclick="event.stopPropagation()">
+              <button class="btn btn-green" style="padding:6px 14px;font-size:12px" onclick="openRoom('${r.slug}')">管理</button>
+              <button class="btn" style="padding:6px 10px;font-size:12px;background:#e74c3c" onclick="deleteRoom('${r.slug}','${r.name}')">削除</button>
+            </td>
+          </tr>`;
+        }).join('') + `</tbody></table></div>`;
+      } catch (_) {}
+    }
+
+    async function deleteRoom(slug, name) {
+      if (!confirm(name + ' を削除しますか？')) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      await fetch(`/api/delete-room?email=${email}&slug=${encodeURIComponent(slug)}`, { method: 'POST' });
+      toast('部屋を削除しました');
+      loadRoomList();
+    }
+
+    async function createRoom() {
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const payload = {
+        name: document.getElementById('cr-name').value.trim() || 'マイサーバー',
+        software: document.getElementById('cr-software').value,
+        version: document.getElementById('cr-version').value,
+      };
+      const r = await fetch('/api/create-room?email=' + email, { method: 'POST', body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (d.exists) {
+        toast(`サーバー #${d.room}を作成しました！`);
+        openRoom(d.slug);
+      } else {
+        toast(d.error || '作成できませんでした');
+      }
+    }
+
+    async function refresh() {
+      if (currentView !== 'manage') {
+        if (currentView === 'list') loadRoomList();
+        return;
+      }
+      try {
+        const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+        const slugQ = activeSlug ? '&slug=' + encodeURIComponent(activeSlug) : '';
+        const [sr, tr] = await Promise.all([
+          fetch('/api/stats', { cache: 'no-store' }),
+          fetch('/api/my-server?email=' + email + slugQ, { cache: 'no-store' })
+        ]);
+        const d = await sr.json();
+        const t = await tr.json();
+        if (!t.exists) {
+          showRoomList();
+          return;
+        }
+        activeSlug = t.slug;
+        const on = !!t.online;
+        const gameHost = t.host || 'n1.addns.net';
+        const myAddr = `${gameHost}:${t.port}`;
+        document.getElementById('addr-text').textContent = myAddr;
+        document.querySelector('.server-head .name').innerHTML = `${t.name || 'マイサーバー'} <span style="font-size:13px;background:#ecf0f1;color:#2c3e50;padding:3px 10px;border-radius:12px;margin-left:8px">#${t.room}</span>`;
+        document.getElementById('nav-room-name').textContent = `${t.name || 'マイサーバー'} (#${t.room})`;
+        document.getElementById('status-sub').textContent = `${SOFTWARE_LABEL[t.software] || 'Bedrock'} ${t.version || '1.26.70'}`;
+        document.getElementById('s-ver').textContent = t.version || '1.26.70';
+        document.getElementById('help-host').textContent = gameHost;
+        document.querySelector('#page-server .help b:last-child').textContent = t.port;
+        setStatus(on ? 'online' : 'offline');
+        document.getElementById('btn-start').style.display = on ? 'none' : 'inline-block';
+        document.getElementById('btn-restart').style.display = on ? 'inline-block' : 'none';
+        document.getElementById('btn-stop').style.display = on ? 'inline-block' : 'none';
+        document.getElementById('s-room').textContent = `#${t.room}`;
+        document.getElementById('s-room-gems').textContent = `💎 ${(t.room_gems || 0).toFixed(1)}`;
+        currentRoomInfo = { name: t.name || 'マイサーバー', room: t.room, room_gems: t.room_gems || 0 };
+        updateIdleCountdown(on, t.players_online || 0, t.idle_remaining, !!t.always_on, t.room_gems || 0);
+      } catch (_) {
+        setStatus('offline');
+      }
+    }
+
+    let currentRoomInfo = { name: 'マイサーバー', room: 101, room_gems: 0 };
+    let currentWalletGems = 0;
+    let pendingDepositAmount = 0;
+
+    function setDepositPreset(n) {
+      document.getElementById('deposit-amount').value = n;
+    }
+    function setDepositAll() {
+      document.getElementById('deposit-amount').value = Math.max(1, currentWalletGems);
+    }
+    function openDepositConfirm() {
+      if (!activeSlug) return;
+      const amt = parseInt(document.getElementById('deposit-amount').value, 10);
+      if (!amt || amt < 1 || amt > 1000) {
+        toast('1〜1000 の整数で入力してください');
+        return;
+      }
+      if (amt > currentWalletGems) {
+        toast(`保有ジェムが足りません（現在 ${currentWalletGems} ジェム）`);
+        return;
+      }
+      pendingDepositAmount = amt;
+      document.getElementById('dm-room').textContent = `${currentRoomInfo.name}（#${currentRoomInfo.room}）`;
+      document.getElementById('dm-amount').textContent = `${amt} ジェム`;
+      document.getElementById('dm-room-after').textContent = `${currentRoomInfo.room_gems.toFixed(1)} → ${(currentRoomInfo.room_gems + amt).toFixed(1)}`;
+      document.getElementById('dm-wallet-after').textContent = `${currentWalletGems} → ${currentWalletGems - amt}`;
+      document.getElementById('deposit-modal').classList.add('show');
+    }
+    function closeDepositConfirm() {
+      document.getElementById('deposit-modal').classList.remove('show');
+      pendingDepositAmount = 0;
+    }
+    async function confirmDepositRoomGems() {
+      const amt = pendingDepositAmount;
+      closeDepositConfirm();
+      if (!amt) return;
+      await depositRoomGems(amt);
+    }
+
+    async function loadRoomWebhook() {
+      if (!activeSlug) return;
+      try {
+        const d = await (await fetch('/api/room/webhook?slug=' + encodeURIComponent(activeSlug), { cache: 'no-store' })).json();
+        document.getElementById('room-webhook-url').value = d.url || '';
+      } catch (_) {}
+    }
+
+    async function saveRoomWebhook() {
+      if (!activeSlug) return;
+      const url = document.getElementById('room-webhook-url').value.trim();
+      const d = await (await fetch('/api/room/webhook?slug=' + encodeURIComponent(activeSlug), {
+        method: 'POST',
+        body: JSON.stringify({ url })
+      })).json();
+      if (d.ok) toast(d.message || '保存しました');
+      else toast(d.error || '保存できませんでした');
+    }
+
+    async function shareDepositGems() {
+      const target = document.getElementById('share-target').value.trim();
+      const amount = parseInt(document.getElementById('share-amount').value, 10) || 0;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch('/api/room/share-deposit?email=' + email, {
+        method: 'POST',
+        body: JSON.stringify({ target, amount })
+      })).json();
+      if (d.ok) {
+        toast(d.message);
+        refreshGems();
+      } else {
+        toast(d.error || '投入できませんでした');
+      }
+    }
+
+    async function depositRoomGems(amount) {
+      if (!activeSlug) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/room/deposit?email=${email}&slug=${encodeURIComponent(activeSlug)}`, {
+        method: 'POST',
+        body: JSON.stringify({ amount })
+      })).json();
+      if (d.ok) {
+        toast(d.message);
+        refresh();
+        refreshGems();
+      } else {
+        toast(d.error || '投入できませんでした');
+      }
+    }
+
+    let idleSecLeft = null;
+    function updateIdleCountdown(online, players, rem, alwaysOn, roomGems) {
+      const el = document.getElementById('idle-countdown');
+      if (!online) {
+        idleSecLeft = null;
+        el.style.display = 'block';
+        if (roomGems > 0) {
+          el.style.color = '#5d6d7e';
+          el.textContent = 'スリープ待機中（参加時に自動起動）';
+        } else {
+          el.style.color = '#c0392b';
+          el.textContent = 'ジェム残高が 0 です — 下から投入すると自動起動できます';
+        }
+        return;
+      }
+      if (players > 0) {
+        idleSecLeft = null;
+        el.style.display = 'block';
+        el.style.color = '#27ae60';
+        el.textContent = `プレイ中: ${players}人（1時間 = 1ジェム消費）`;
+        return;
+      }
+      if (typeof rem === 'number') {
+        idleSecLeft = rem;
+        renderIdleTick();
+      } else {
+        idleSecLeft = null;
+        el.style.display = 'none';
+      }
+    }
+
+    function renderIdleTick() {
+      const el = document.getElementById('idle-countdown');
+      if (idleSecLeft === null) return;
+      const m = Math.floor(idleSecLeft / 60);
+      const s = String(idleSecLeft % 60).padStart(2, '0');
+      el.style.display = 'block';
+      el.style.color = '#d35400';
+      el.textContent = `自動停止まで ${m}:${s}（無人中は消費なし）`;
+    }
+    setInterval(() => {
+      if (idleSecLeft !== null && idleSecLeft > 0) {
+        idleSecLeft--;
+        renderIdleTick();
+      }
+    }, 1000);
+
+    document.getElementById('btn-start').onclick = async () => {
+      setStatus('loading');
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const slugQ = activeSlug ? '&slug=' + encodeURIComponent(activeSlug) : '';
+      const d = await (await fetch('/api/server/start?email=' + email + slugQ, { method: 'POST' })).json();
+      if (!d.ok) {
+        toast(d.error || '起動できませんでした');
+        refresh();
+        return;
+      }
+      runQueueAnimation(refresh);
+    };
+    document.getElementById('btn-stop').onclick = async () => {
+      setStatus('loading');
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const slugQ = activeSlug ? '&slug=' + encodeURIComponent(activeSlug) : '';
+      await fetch('/api/server/stop?email=' + email + slugQ, { method: 'POST' });
+      setTimeout(refresh, 1000);
+    };
+    document.getElementById('btn-restart').onclick = async () => {
+      setStatus('loading');
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const slugQ = activeSlug ? '&slug=' + encodeURIComponent(activeSlug) : '';
+      await fetch('/api/server/restart?email=' + email + slugQ, { method: 'POST' });
+      runQueueAnimation(refresh);
+    };
+
+    async function loadOptions() {
+      if (!activeSlug) return;
+      try {
+        const d = await (await fetch('/api/options?slug=' + encodeURIComponent(activeSlug), { cache: 'no-store' })).json();
+        document.getElementById('opt-name').value = d.server_name || 'マイサーバー';
+        document.getElementById('opt-motd1').value = d.motd_line1 || '';
+        document.getElementById('opt-motd2').value = d.motd_line2 || '';
+        document.getElementById('opt-mode').value = d.default_gamemode || 'Survival';
+        document.getElementById('opt-max').value = d.max_players || 20;
+        document.getElementById('opt-mobs').checked = d.enable_natural_mob_spawning !== false;
+      } catch (_) {}
+    }
+
+    document.getElementById('btn-save-opt').onclick = async () => {
+      if (!activeSlug) return;
+      const payload = {
+        server_name: document.getElementById('opt-name').value,
+        motd_line1: document.getElementById('opt-motd1').value,
+        motd_line2: document.getElementById('opt-motd2').value,
+        default_gamemode: document.getElementById('opt-mode').value,
+        max_players: parseInt(document.getElementById('opt-max').value, 10) || 20,
+        enable_natural_mob_spawning: document.getElementById('opt-mobs').checked,
+      };
+      await fetch('/api/options?slug=' + encodeURIComponent(activeSlug), { method: 'POST', body: JSON.stringify(payload) });
+      toast('この部屋のオプションを保存しました');
+    };
+
+    async function refreshPlayers() {
+      if (!document.getElementById('page-players').classList.contains('active')) return;
+      try {
+        const d = await (await fetch('/api/players', { cache: 'no-store' })).json();
+        const el = document.getElementById('players-list');
+        if (!d.players || d.players.length === 0) {
+          el.textContent = '現在オンラインのプレイヤーはいません。';
+        } else {
+          el.innerHTML = d.players.map(p => `<div><b>${p.name}</b> (${p.gamemode}) — HP: ${p.health} / 座標: (${p.x}, ${p.y}, ${p.z})</div>`).join('');
+        }
+      } catch (_) {}
+    }
+
+    async function refreshLogs() {
+      if (!document.getElementById('page-console').classList.contains('active')) return;
+      try {
+        const slugQ = activeSlug ? '?slug=' + encodeURIComponent(activeSlug) : '';
+        const r = await fetch('/api/logs' + slugQ, { cache: 'no-store' });
+        const d = await r.json();
+        const el = document.getElementById('console');
+        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+        el.textContent = (d.lines || []).join('\n');
+        if (atBottom) el.scrollTop = el.scrollHeight;
+      } catch (_) {}
+    }
+
+    document.getElementById('console-form').onsubmit = async e => {
+      e.preventDefault();
+      const i = document.getElementById('console-in');
+      const cmd = i.value.trim();
+      if (!cmd) return;
+      i.value = '';
+      try {
+        const slugQ = activeSlug ? '?slug=' + encodeURIComponent(activeSlug) : '';
+        const r = await fetch('/api/command' + slugQ, { method: 'POST', body: cmd });
+        const d = await r.json();
+        if (d.output) toast(d.output);
+      } catch (_) {}
+      setTimeout(refreshLogs, 300);
+    };
+
+    const urlEmail = new URLSearchParams(location.search).get('email');
+    if (urlEmail) {
+      localStorage.setItem('zelria_email', urlEmail);
+      history.replaceState({}, '', '/panel');
+    }
+    const savedEmail = localStorage.getItem('zelria_email');
+    function doLogout() {
+      localStorage.removeItem('zelria_email');
+      location.href = '/login';
+    }
+    if (!savedEmail) {
+      location.href = '/login';
+    } else {
+      document.getElementById('header-user').innerHTML = `<i data-lucide="user" style="width:16px;height:16px"></i> ${savedEmail}`;
+    }
+
+    async function quickCmd(cmd) {
+      const slugQ = activeSlug ? '?slug=' + encodeURIComponent(activeSlug) : '';
+      const r = await fetch('/api/command' + slugQ, { method: 'POST', body: cmd });
+      const d = await r.json();
+      if (d.output) toast(d.output);
+      setTimeout(refreshLogs, 300);
+    }
+
+    async function restoreAutosnap() {
+      if (!activeSlug) return;
+      if (!confirm('直前のスリープ前状態へワールドを戻しますか？')) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/world/restore-autosnap?email=${email}&slug=${encodeURIComponent(activeSlug)}`, { method: 'POST' })).json();
+      if (d.ok) toast(d.message || '復元しました');
+      else toast(d.error || '復元できませんでした');
+    }
+
+    async function resetWorld() {
+      if (!activeSlug) return;
+      if (!confirm('本当にこの部屋のワールドデータを初期化しますか？')) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      await fetch(`/api/world/reset?email=${email}&slug=${encodeURIComponent(activeSlug)}`, { method: 'POST' });
+      toast('ワールドを初期化しました（再起動すると反映されます）');
+    }
+
+    async function refreshPlugins() {
+      if (!activeSlug || !document.getElementById('page-plugins').classList.contains('active')) return;
+      try {
+        const d = await (await fetch('/api/plugins?slug=' + encodeURIComponent(activeSlug), { cache: 'no-store' })).json();
+        const el = document.getElementById('plugins-list');
+        if (!d.plugins || d.plugins.length === 0) {
+          el.textContent = 'この部屋に導入されているプラグイン（.zel / .jar）はありません。';
+        } else {
+          el.innerHTML = d.plugins.map(p => `<div><b>${p.name}</b> <span style="color:#95a5a6;font-size:12px">(${(p.size/1024).toFixed(1)} KB)</span></div>`).join('');
+        }
+      } catch (_) {}
+    }
+
+    async function refreshGems() {
+      try {
+        const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+        const d = await (await fetch('/api/gems?email=' + email, { cache: 'no-store' })).json();
+        if (!d.ok || !d.user) return;
+        const u = d.user;
+        currentWalletGems = u.gems || 0;
+        document.getElementById('header-gems').textContent = `💎 ${u.gems}`;
+        document.getElementById('gem-balance').textContent = `💎 ${u.gems}`;
+        const lim = isAndroidApp ? 8 : 5;
+        const cd = isAndroidApp ? '60秒' : '3分';
+        document.getElementById('ad-info').textContent = `本日 ${u.ad_count || 0} / ${lim} 回受取済み（クールダウン${cd}）`;
+        document.getElementById('gem-mem').textContent = u.mem_mb || 512;
+        document.getElementById('gem-backup').textContent = u.backup_slots || 1;
+        document.getElementById('gem-grace').textContent = u.grace_days || 7;
+      } catch (_) {}
+    }
+
+    const isAndroidApp = typeof window.ZelriaAndroid !== 'undefined';
+    if (isAndroidApp) {
+      document.querySelectorAll('.ad-slot').forEach(el => el.style.display = 'none');
+      const btn = document.getElementById('btn-watch-ad');
+      if (btn) btn.textContent = '動画を見て +20 💎（アプリ限定2倍）';
+    }
+
+    window.onZelriaAndroidReward = async function(appKey) {
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/gems/reward?email=${email}&source=android&app_key=${encodeURIComponent(appKey || '')}`, { method: 'POST' })).json();
+      if (d.ok) {
+        toast(`+${d.amount || 20} ジェム獲得しました！（アプリ限定2倍）`);
+        refreshGems();
+      } else {
+        toast(d.error || '受け取れません');
+      }
+    };
+
+    let adRewardTimer = null;
+    function watchRewardAd() {
+      if (typeof window.ZelriaAndroid !== 'undefined') {
+        toast('動画広告を読み込んでいます…');
+        window.ZelriaAndroid.showRewardAd();
+        return false;
+      }
+      const btn = document.getElementById('btn-watch-ad');
+      if (adRewardTimer) return false;
+      btn.style.pointerEvents = 'none';
+      btn.style.opacity = '0.7';
+      let sec = 15;
+      btn.textContent = `広告を確認中… あと ${sec} 秒`;
+      adRewardTimer = setInterval(async () => {
+        sec--;
+        if (sec > 0) {
+          btn.textContent = `広告を確認中… あと ${sec} 秒`;
+          return;
+        }
+        clearInterval(adRewardTimer);
+        adRewardTimer = null;
+        btn.style.pointerEvents = 'auto';
+        btn.style.opacity = '1';
+        btn.textContent = '広告を見て +10 💎';
+        const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+        const d = await (await fetch('/api/gems/reward?email=' + email, { method: 'POST' })).json();
+        if (d.ok) {
+          toast('+10 ジェム獲得しました！');
+          refreshGems();
+        } else {
+          toast(d.error || '受け取れません');
+        }
+      }, 1000);
+      return true;
+    }
+
+    async function spendGem(item) {
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch('/api/gems/spend?email=' + email, { method: 'POST', body: JSON.stringify({ item }) })).json();
+      if (d.ok) {
+        toast(d.message);
+        refreshGems();
+      } else {
+        toast(d.error || 'ジェムが足りません');
+      }
+    }
+
+    function copyInvite() {
+      const a = document.getElementById('addr-text').textContent;
+      const [h, p] = a.split(':');
+      const txt = `マイクラ統合版で一緒に遊ぼう！\nサーバーアドレス: ${h}\nポート: ${p}`;
+      navigator.clipboard?.writeText(txt);
+      toast('招待メッセージをコピーしました');
+    }
+
+    async function refreshBackups() {
+      if (!activeSlug || !document.getElementById('page-backups').classList.contains('active')) return;
+      try {
+        const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+        const slugQ = '&slug=' + encodeURIComponent(activeSlug);
+        const d = await (await fetch('/api/backups?email=' + email + slugQ, { cache: 'no-store' })).json();
+        const el = document.getElementById('backups-list');
+        if (!d.backups || d.backups.length === 0) {
+          el.textContent = 'この部屋のバックアップはまだありません。';
+        } else {
+          el.innerHTML = d.backups.map(b => `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #ecf0f1;gap:8px;flex-wrap:wrap"><span><b>${b.name}</b> (${(b.size/1024).toFixed(1)} KB)</span><span style="display:flex;gap:8px"><button class="btn" style="padding:6px 12px;font-size:12px;background:#3498db" onclick="uploadGDrive('${b.name}')">Google Drive に保存</button><button class="btn btn-orange" style="padding:6px 14px;font-size:12px" onclick="restoreBackup('${b.name}')">復元</button></span></div>`).join('');
+        }
+      } catch (_) {}
+    }
+
+    async function createBackup() {
+      if (!activeSlug) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/backups/create?email=${email}&slug=${encodeURIComponent(activeSlug)}`, { method: 'POST' })).json();
+      if (d.ok) { toast('バックアップを作成しました'); refreshBackups(); }
+      else { toast(d.error || '作成できません'); }
+    }
+
+    async function restoreBackup(name) {
+      if (!activeSlug) return;
+      if (!confirm(name + ' から復元しますか？')) return;
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/backups/restore?email=${email}&slug=${encodeURIComponent(activeSlug)}`, { method: 'POST', body: JSON.stringify({ name }) })).json();
+      if (d.ok) toast('復元しました（再起動すると反映されます）');
+      else toast(d.error || '復元に失敗しました');
+    }
+
+    async function uploadGDrive(name) {
+      if (!activeSlug) return;
+      toast('Google Drive へアップロード中…');
+      const email = encodeURIComponent(localStorage.getItem('zelria_email') || 'default');
+      const d = await (await fetch(`/api/backups/gdrive?email=${email}&slug=${encodeURIComponent(activeSlug)}`, { method: 'POST', body: JSON.stringify({ name }) })).json();
+      if (d.ok) toast('Google Drive に ' + name + ' を保存しました！');
+      else toast(d.error || 'アップロードに失敗しました');
+    }
+
+    refresh();
+    loadOptions();
+    refreshGems();
+    setInterval(refresh, 4000);
+    setInterval(refreshLogs, 2000);
+    setInterval(refreshPlayers, 3000);
+    setInterval(refreshPlugins, 5000);
+    setInterval(refreshBackups, 4000);
+    setInterval(refreshGems, 15000);
+    lucide.createIcons();
+
+    let admTktFilter = 'all';
+    let lastAdminTickets = [];
+    function setTktFilter(f) {
+      admTktFilter = f;
+      renderAdminTickets();
+    }
+    function renderAdminTickets() {
+      const tw = document.getElementById('adm-tickets-wrap');
+      const list = admTktFilter === 'all' ? lastAdminTickets : lastAdminTickets.filter(t => t.status === admTktFilter);
+      const stMap = {
+        open: ['対応中', '#e67e22'],
+        answered: ['返信あり', '#2ecc71'],
+        closed: ['解決済み', '#95a5a6'],
+      };
+      tw.innerHTML = list.map(t => {
+        const [stTxt, stCol] = stMap[t.status] || ['対応中', '#e67e22'];
+        const msgs = (t.messages || []).map(m =>
+          `<div style="padding:10px 12px;border-radius:6px;margin-bottom:8px;font-size:13px;line-height:1.6;background:${m.sender==='support'?'#ecfdf5':'#f8f9fa'};border-left:4px solid ${m.sender==='support'?'#27ae60':'#3498db'}"><div style="font-size:11px;font-weight:900;color:#7f8c8d;margin-bottom:2px">${m.sender==='support'?'Zelria サポート':t.email}</div><div>${m.text}</div></div>`
+        ).join('');
+        return `<div class="box" style="margin:0;padding:18px 20px;border-top:4px solid ${stCol}">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <span style="background:${stCol};color:#fff;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:900">${stTxt}</span>
+            <code style="background:#ecf0f1;padding:2px 7px;border-radius:4px;font-size:12px;font-weight:700">${t.id}</code>
+            <span style="font-size:16px;font-weight:900;color:#2c3e50">${t.subject}</span>
+            <span style="font-size:12px;color:#7f8c8d;margin-left:auto">${t.category} · ${t.email}${t.room ? ' · ' + t.room : ''}</span>
+          </div>
+          <div style="max-height:240px;overflow-y:auto;margin-bottom:10px">${msgs}</div>
+          ${t.status!=='closed'?`<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="adm-reply-${t.id}" placeholder="サポートとして返信…" style="flex:1;min-width:200px;padding:9px 12px;border:1px solid #dcdde1;border-radius:4px;font-size:14px"><button class="btn btn-green" style="padding:9px 18px;font-size:13px" onclick="admReplyTkt('${t.id}')">返信送信</button><button class="btn" style="padding:9px 14px;font-size:13px;background:#7f8c8d" onclick="admCloseTkt('${t.id}')">解決済み</button></div>`:''}
+        </div>`;
+      }).join('') || '<div class="box" style="padding:24px;color:#7f8c8d;text-align:center">該当するチケットはありません</div>';
+    }
+
+    function showAdminSub(name) {
+      ['overview', 'tickets', 'rooms', 'users', 'inquiries'].forEach(k => {
+        const el = document.getElementById('adm-sub-' + k);
+        if (el) el.style.display = (k === name) ? 'block' : 'none';
+      });
+    }
+
+    async function loadAdminPanel() {
+      const email = localStorage.getItem('zelria_email') || '';
+      if (!email) return;
+      try {
+        const r = await fetch('/api/admin/overview?admin=' + encodeURIComponent(email), { cache: 'no-store' });
+        if (r.status !== 200) return;
+        document.getElementById('nav-admin').style.display = 'flex';
+        const d = await r.json();
+        document.getElementById('adm-k-users').textContent = d.users.length;
+        document.getElementById('adm-k-rooms').textContent = d.rooms.length;
+        document.getElementById('adm-k-online').textContent = d.rooms.filter(x => x.online).length;
+        const openTkts = d.tickets.filter(x => x.status === 'open').length;
+        document.getElementById('adm-k-tickets').textContent = openTkts;
+        document.getElementById('nav-admin-badge').textContent = openTkts > 0 ? `(${openTkts})` : '';
+        document.getElementById('adm-tkt-cnt').textContent = openTkts > 0 ? `(${openTkts})` : '';
+        document.getElementById('adm-n-cpu').textContent = d.node.cpu_load;
+        document.getElementById('adm-n-mem').textContent = d.node.mem_used;
+        document.getElementById('adm-n-swap').textContent = d.node.swap_used;
+        document.getElementById('adm-n-disk').textContent = d.node.disk_avail;
+
+        document.getElementById('adm-rooms-tbody').innerHTML = d.rooms.map(rm => {
+          const st = rm.online ? '<span style="background:#2ecc71;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">オンライン</span>'
+            : (rm.sleeping ? '<span style="background:#3498db;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">スリープ</span>' : '<span style="background:#95a5a6;color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">停止</span>');
+          const actBtn = rm.online
+            ? `<button class="btn" style="padding:5px 10px;font-size:12px;background:#e74c3c" onclick="admRoomAct('${rm.email}','${rm.slug}','stop')">停止</button>`
+            : `<button class="btn btn-green" style="padding:5px 10px;font-size:12px" onclick="admRoomAct('${rm.email}','${rm.slug}','start')">起動</button>`;
+          return `<tr style="border-top:1px solid #ecf0f1"><td style="padding:10px 12px"><b>${rm.name}</b> (#${rm.room})</td><td style="padding:10px 12px">${rm.email}</td><td style="padding:10px 12px">${rm.software}</td><td style="padding:10px 12px"><code>${rm.port}</code></td><td style="padding:10px 12px">${(rm.room_gems||0).toFixed(1)} 💎</td><td style="padding:10px 12px">${st}</td><td style="padding:10px 12px">${actBtn}</td></tr>`;
+        }).join('') || '<tr><td colspan="7" style="padding:14px;color:#7f8c8d">部屋はまだありません</td></tr>';
+
+        document.getElementById('adm-users-tbody').innerHTML = d.users.map(u =>
+          `<tr style="border-top:1px solid #ecf0f1"><td style="padding:10px 12px">${u.email}</td><td style="padding:10px 12px"><b>${u.gems} 💎</b></td><td style="padding:10px 12px">${u.ad_count}回</td><td style="padding:10px 12px;display:flex;gap:6px"><button class="btn btn-green" style="padding:5px 10px;font-size:12px" onclick="admGrant('${u.email}',10)">+10</button><button class="btn" style="padding:5px 10px;font-size:12px;background:#3498db" onclick="admGrant('${u.email}',50)">+50</button><button class="btn" style="padding:5px 10px;font-size:12px;background:#e74c3c" onclick="admGrant('${u.email}',-10)">-10</button></td></tr>`
+        ).join('');
+
+        lastAdminTickets = d.tickets || [];
+        renderAdminTickets();
+
+        document.getElementById('adm-inq-wrap').innerHTML = d.inquiries.map(q =>
+          `<div style="padding:12px 0;border-bottom:1px solid #ecf0f1"><b>${q.name}</b> <span style="font-size:12px;color:#7f8c8d">&lt;${q.email}&gt;</span><p style="margin-top:4px;font-size:13px;white-space:pre-wrap;color:#555">${q.message}</p></div>`
+        ).join('') || '<span style="color:#7f8c8d">お問い合わせはまだありません</span>';
+      } catch (_) {}
+    }
+
+    async function admRoomAct(email, slug, action) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/room-action?admin=${encodeURIComponent(adm)}&email=${encodeURIComponent(email)}&slug=${encodeURIComponent(slug)}&action=${action}`, { method: 'POST' });
+      toast(`${slug} を ${action} しました`);
+      setTimeout(loadAdminPanel, 1000);
+    }
+    async function admGrant(email, delta) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/grant-gems?admin=${encodeURIComponent(adm)}`, { method: 'POST', body: JSON.stringify({ email, delta }) });
+      toast(`${email} に ${delta > 0 ? '+' : ''}${delta} 💎 反映しました`);
+      loadAdminPanel();
+      refreshGems();
+    }
+    async function admReplyTkt(id) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      const inp = document.getElementById('adm-reply-' + id);
+      const msg = inp.value.trim();
+      if (!msg) return;
+      await fetch(`/api/admin/ticket-reply?admin=${encodeURIComponent(adm)}&id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ message: msg }) });
+      inp.value = '';
+      toast('サポート返信を送信しました');
+      loadAdminPanel();
+    }
+    async function admCloseTkt(id) {
+      const adm = localStorage.getItem('zelria_email') || '';
+      await fetch(`/api/admin/ticket-close?admin=${encodeURIComponent(adm)}&id=${encodeURIComponent(id)}`, { method: 'POST' });
+      toast('チケットを解決済みにしました');
+      loadAdminPanel();
+    }
+
+    loadAdminPanel();
+    setInterval(loadAdminPanel, 12000);
+
+    // AdBlock 検知（Webブラウザのみ：Androidアプリ内はAdMobネイティブのためスキップ）
+    if (!isAndroidApp) {
+      setTimeout(async () => {
+        const bait = document.getElementById('ab-bait');
+        let blocked = !bait || bait.offsetHeight === 0 || getComputedStyle(bait).display === 'none';
+        if (!blocked) {
+          try {
+            await fetch('https://bauval.org/21/e5381a803a72a693faf049d38d5e5f3b', { mode: 'no-cors', cache: 'no-store' });
+          } catch (_) {
+            blocked = true;
+          }
+        }
+        if (blocked) {
+          document.getElementById('adblock-modal').classList.add('show');
+        }
+      }, 900);
+    }
+    window._curFilePath = '';
+    window._curEditFile = '';
+    async function loadFiles(path) {
+      window._curFilePath = path || '';
+      const q = currentRoomQuery();
+      if (!q) return;
+      const bc = document.getElementById('files-breadcrumb');
+      const parts = window._curFilePath ? window._curFilePath.split('/').filter(Boolean) : [];
+      let html = '<a href="#" onclick="loadFiles(\'\');return false">/</a>';
+      let acc = '';
+      for (const p of parts) {
+        acc += (acc ? '/' : '') + p;
+        const cap = acc;
+        html += ' / <a href="#" onclick="loadFiles(\'' + cap + '\');return false">' + p + '</a>';
+      }
+      bc.innerHTML = html;
+      const r = await fetch('/api/files/list?' + q + '&path=' + encodeURIComponent(window._curFilePath));
+      const d = await r.json();
+      const list = document.getElementById('files-list');
+      if (!d.ok || !d.entries || d.entries.length === 0) {
+        list.innerHTML = '<div style="padding:16px;color:#64748b;font-size:13px">ファイルがありません</div>';
+        return;
+      }
+      list.innerHTML = d.entries.map(e => {
+        const full = (window._curFilePath ? window._curFilePath + '/' : '') + e.name;
+        const icon = e.is_dir ? '📁' : '📄';
+        const size = e.is_dir ? '-' : (e.size < 1024 ? e.size + ' B' : (e.size / 1024).toFixed(1) + ' KB');
+        const click = e.is_dir ? "loadFiles('" + full + "')" : "openFile('" + full + "')";
+        return '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="' + click + '">' +
+          '<span style="font-family:monospace;font-size:13px">' + icon + ' ' + e.name + '</span>' +
+          '<span style="display:flex;align-items:center;gap:12px;font-size:12px;color:#64748b"><span>' + size + '</span>' +
+          '<button onclick="event.stopPropagation();deleteFile(\'' + full + '\')" style="background:#ef4444;color:#fff;border:0;border-radius:3px;padding:2px 8px;font-size:11px;cursor:pointer">削除</button></span></div>';
+      }).join('');
+    }
+    async function openFile(path) {
+      const q = currentRoomQuery();
+      const r = await fetch('/api/files/read?' + q + '&path=' + encodeURIComponent(path));
+      const d = await r.json();
+      if (!d.ok) { alert(d.error || '読み込めません'); return; }
+      window._curEditFile = path;
+      document.getElementById('files-editor-name').textContent = path;
+      document.getElementById('files-editor-content').value = d.content;
+      document.getElementById('files-editor-box').style.display = 'block';
+    }
+    async function saveFile() {
+      const q = currentRoomQuery();
+      const content = document.getElementById('files-editor-content').value;
+      const r = await fetch('/api/files/write?' + q, { method: 'POST', body: JSON.stringify({ path: window._curEditFile, content }) });
+      const d = await r.json();
+      if (d.ok) alert('保存しました'); else alert(d.error || '保存失敗');
+    }
+    async function deleteFile(path) {
+      if (!confirm(path + ' を削除しますか？')) return;
+      const q = currentRoomQuery();
+      const r = await fetch('/api/files/delete?' + q, { method: 'POST', body: JSON.stringify({ path }) });
+      const d = await r.json();
+      if (d.ok) loadFiles(window._curFilePath); else alert(d.error || '削除失敗');
+    }
+    document.querySelector('nav .item[data-page="files"]').addEventListener('click', () => loadFiles(''));
+
+    // コンソールコマンド履歴 (↑↓キー) & リソース監視
+    window._cmdHist = [];
+    window._cmdIdx = -1;
+    (() => {
+    const consoleInputEl = document.getElementById('console-in');
+    if (consoleInputEl) {
+      consoleInputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp') {
+          if (window._cmdHist.length && window._cmdIdx < window._cmdHist.length - 1) {
+            window._cmdIdx++;
+            consoleInputEl.value = window._cmdHist[window._cmdHist.length - 1 - window._cmdIdx];
+          }
+          e.preventDefault();
+        } else if (e.key === 'ArrowDown') {
+          if (window._cmdIdx > 0) {
+            window._cmdIdx--;
+            consoleInputEl.value = window._cmdHist[window._cmdHist.length - 1 - window._cmdIdx];
+          } else {
+            window._cmdIdx = -1;
+            consoleInputEl.value = '';
+          }
+          e.preventDefault();
+        }
+      });
+      document.getElementById('console-form').addEventListener('submit', () => {
+        const v = consoleInputEl.value.trim();
+        if (v) { window._cmdHist.push(v); window._cmdIdx = -1; }
+      }, true);
+    }
+    })();
+    setInterval(async () => {
+      if (!document.getElementById('page-console').classList.contains('active')) return;
+      try {
+        const r = await fetch('/api/stats');
+        const d = await r.json();
+        document.getElementById('res-cpu').textContent = (d.cpu_percent != null ? d.cpu_percent.toFixed(1) : '--') + ' %';
+        document.getElementById('res-ram').textContent = (d.ram_mb != null ? d.ram_mb : '--') + ' MB';
+        document.getElementById('res-players').textContent = (d.players != null ? d.players : '--') + ' 人';
+        document.getElementById('res-status').textContent = d.online ? 'ONLINE' : 'STANDBY';
+      } catch (_) {}
+    }, 3000);
+    window.addEventListener('popstate', () => {
+      if (location.pathname.startsWith('/server/')) {
+        const s = location.pathname.split('/')[2];
+        if (s) openRoom(s);
+      } else {
+        showRoomList();
+      }
+    });
+    if (location.pathname.startsWith('/server/')) {
+      const s = location.pathname.split('/')[2];
+      if (s) setTimeout(() => openRoom(s), 200);
+    }
+  </script>
+</body>
+</html>

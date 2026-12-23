@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 
 use crate::protocol::{write_var_int, write_var_uint};
 
@@ -66,6 +67,15 @@ pub const BLOCK_DEEPSLATE_DIAMOND_ORE: u32 = 811072115;
 pub const BLOCK_SHORT_GRASS: u32 = 2827903781;
 pub const BLOCK_POPPY: u32 = 3417975282;
 pub const BLOCK_DANDELION: u32 = 2383143704;
+pub const BLOCK_SANDSTONE: u32 = 2754680827;
+pub const BLOCK_CACTUS: u32 = 269582903;
+pub const BLOCK_SNOW: u32 = 2267532340;
+pub const BLOCK_ICE: u32 = 107547877;
+pub const BLOCK_BIRCH_LOG: u32 = 1423805714;
+pub const BLOCK_BIRCH_LEAVES: u32 = 1740500456;
+pub const BLOCK_SPRUCE_LOG: u32 = 507450469;
+pub const BLOCK_SPRUCE_LEAVES: u32 = 1404704691;
+pub const BLOCK_CLAY: u32 = 666874214;
 
 const SUBCHUNK_VERSION: u8 = 9;
 
@@ -147,27 +157,28 @@ pub fn block_id_to_name(id: u32) -> &'static str {
     }
 }
 
-/// Maps a broken block network ID to its vanilla drop (item_id, count).
+/// Maps a broken block network ID to its vanilla drop (item_id, count) using exact Bedrock 1.26.x NetworkIDs.
 pub fn block_to_drop_item(block_id: u32) -> Option<(i16, u16)> {
     match block_id {
-        BLOCK_STONE => Some((4, 1)),              // Cobblestone
-        BLOCK_COBBLESTONE => Some((4, 1)),        // Cobblestone
-        BLOCK_GRASS | BLOCK_DIRT => Some((3, 1)), // Dirt
-        BLOCK_OAK_WOOD => Some((17, 1)),          // Oak Log
-        BLOCK_OAK_PLANKS => Some((5, 1)),         // Oak Planks
-        BLOCK_SAND => Some((12, 1)),              // Sand
-        BLOCK_GRAVEL => Some((13, 1)),            // Gravel
-        BLOCK_DEEPSLATE => Some((4, 1)),          // Cobblestone fallback
-        BLOCK_COAL_ORE | BLOCK_DEEPSLATE_COAL_ORE => Some((263, 1)), // Coal
-        BLOCK_IRON_ORE | BLOCK_DEEPSLATE_IRON_ORE => Some((15, 1)),  // Iron Ore
-        BLOCK_GOLD_ORE | BLOCK_DEEPSLATE_GOLD_ORE => Some((14, 1)),  // Gold Ore
-        BLOCK_DIAMOND_ORE | BLOCK_DEEPSLATE_DIAMOND_ORE => Some((264, 1)), // Diamond
-        BLOCK_REDSTONE_ORE | BLOCK_DEEPSLATE_REDSTONE_ORE => Some((331, 4)), // Redstone
-        BLOCK_LAPIS_ORE | BLOCK_DEEPSLATE_LAPIS_ORE => Some((351, 4)), // Lapis
+        BLOCK_STONE | BLOCK_COBBLESTONE | BLOCK_DEEPSLATE => Some((4, 1)), // Cobblestone
+        BLOCK_GRASS | BLOCK_DIRT => Some((3, 1)),                          // Dirt
+        BLOCK_OAK_WOOD | BLOCK_BIRCH_LOG | BLOCK_SPRUCE_LOG => Some((17, 1)), // Log
+        BLOCK_OAK_PLANKS => Some((5, 1)),                                  // Oak Planks
+        BLOCK_SAND | BLOCK_SANDSTONE => Some((12, 1)),                     // Sand
+        BLOCK_GRAVEL => Some((13, 1)),                                     // Gravel
+        BLOCK_COAL_ORE | BLOCK_DEEPSLATE_COAL_ORE => Some((304, 1)),       // Coal
+        BLOCK_IRON_ORE | BLOCK_DEEPSLATE_IRON_ORE => Some((516, 1)),       // Raw Iron
+        BLOCK_GOLD_ORE | BLOCK_DEEPSLATE_GOLD_ORE => Some((517, 1)),       // Raw Gold
+        BLOCK_DIAMOND_ORE | BLOCK_DEEPSLATE_DIAMOND_ORE => Some((306, 1)), // Diamond
+        BLOCK_REDSTONE_ORE | BLOCK_DEEPSLATE_REDSTONE_ORE => Some((376, 4)), // Redstone
+        BLOCK_LAPIS_ORE | BLOCK_DEEPSLATE_LAPIS_ORE => Some((417, 4)),     // Lapis Lazuli
         BLOCK_CRAFTING_TABLE => Some((58, 1)),
         BLOCK_FURNACE => Some((61, 1)),
         BLOCK_TORCH => Some((50, 1)),
         BLOCK_CHEST => Some((54, 1)),
+        BLOCK_WHITE_WOOL => Some((35, 1)),
+        BLOCK_OBSIDIAN => Some((49, 1)),
+        BLOCK_GLOWSTONE => Some((89, 1)),
         _ => None,
     }
 }
@@ -226,10 +237,36 @@ pub fn load_custom_map(path: &str) -> CustomMapData {
 }
 
 pub fn load_saved_world_blocks(path: &str) -> HashMap<(i32, i32, i32), u32> {
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
     let mut map = HashMap::new();
     let p = Path::new(path);
-    if p.exists() {
-        if let Ok(content) = fs::read_to_string(p) {
+    if !p.exists() {
+        return map;
+    }
+    if let Ok(raw) = fs::read(p) {
+        // Try gzipped binary format ("ZELW") first
+        let mut dec = GzDecoder::new(&raw[..]);
+        let mut bin = Vec::new();
+        if dec.read_to_end(&mut bin).is_ok() && bin.len() >= 8 && &bin[0..4] == b"ZELW" {
+            let count = u32::from_le_bytes(bin[4..8].try_into().unwrap_or([0; 4])) as usize;
+            let mut off = 8;
+            for _ in 0..count {
+                if off + 16 > bin.len() {
+                    break;
+                }
+                let x = i32::from_le_bytes(bin[off..off + 4].try_into().unwrap());
+                let y = i32::from_le_bytes(bin[off + 4..off + 8].try_into().unwrap());
+                let z = i32::from_le_bytes(bin[off + 8..off + 12].try_into().unwrap());
+                let id = u32::from_le_bytes(bin[off + 12..off + 16].try_into().unwrap());
+                map.insert((x, y, z), id);
+                off += 16;
+            }
+            return map;
+        }
+        // Fallback: legacy JSON format
+        if let Ok(content) = String::from_utf8(raw) {
             if let Ok(data) = serde_json::from_str::<CustomMapData>(&content) {
                 for b in data.blocks {
                     if let Some(id) = block_name_to_id(&b.block) {
@@ -243,27 +280,27 @@ pub fn load_saved_world_blocks(path: &str) -> HashMap<(i32, i32, i32), u32> {
 }
 
 pub fn save_custom_map(path: &str, blocks: &HashMap<(i32, i32, i32), u32>) -> usize {
-    let mut placements: Vec<CustomBlockPlacement> = blocks
-        .iter()
-        .map(|(&(x, y, z), &id)| CustomBlockPlacement {
-            x,
-            y,
-            z,
-            block: block_id_to_name(id).to_string(),
-        })
-        .collect();
-    placements.sort_by_key(|b| (b.y, b.x, b.z));
-    let count = placements.len();
-    let data = CustomMapData {
-        name: "Zelria Custom Hub".to_string(),
-        author: "Zelria Admin".to_string(),
-        blocks: placements,
-    };
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    let count = blocks.len();
     if let Some(parent) = Path::new(path).parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(json_str) = serde_json::to_string_pretty(&data) {
-        let _ = fs::write(path, json_str);
+    let mut raw = Vec::with_capacity(8 + count * 16);
+    raw.extend_from_slice(b"ZELW");
+    raw.extend_from_slice(&(count as u32).to_le_bytes());
+    for (&(x, y, z), &id) in blocks {
+        raw.extend_from_slice(&x.to_le_bytes());
+        raw.extend_from_slice(&y.to_le_bytes());
+        raw.extend_from_slice(&z.to_le_bytes());
+        raw.extend_from_slice(&id.to_le_bytes());
+    }
+    if let Ok(file) = fs::File::create(path) {
+        let mut enc = GzEncoder::new(file, Compression::best());
+        let _ = enc.write_all(&raw);
+        let _ = enc.finish();
     }
     count
 }
@@ -519,40 +556,105 @@ fn cave_at(wx: i32, wy: i32, wz: i32) -> Cave {
     Cave::Solid
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Biome {
+    Plains,
+    Forest,
+    Desert,
+    SnowyTaiga,
+}
+
+impl Biome {
+    pub fn bedrock_id(self) -> i32 {
+        match self {
+            Biome::Plains => 1,
+            Biome::Desert => 2,
+            Biome::Forest => 4,
+            Biome::SnowyTaiga => 12,
+        }
+    }
+}
+
+pub fn biome_at(wx: i32, wz: i32) -> Biome {
+    let fx = wx as f32;
+    let fz = wz as f32;
+    let temp = fbm_2d(fx / 420.0, fz / 420.0, 2, 201);
+    let humid = fbm_2d(fx / 420.0, fz / 420.0, 2, 307);
+    if temp > 0.62 && humid < 0.50 {
+        Biome::Desert
+    } else if temp < 0.36 {
+        Biome::SnowyTaiga
+    } else if humid > 0.54 {
+        Biome::Forest
+    } else {
+        Biome::Plains
+    }
+}
+
+/// Natural clustered ore veins using 4x4x4 cell centers.
 fn ore_at(wx: i32, wy: i32, wz: i32, deep: bool) -> Option<u32> {
-    let r = hash3(wx, wy, wz, 991) % 10000;
+    let (cx, cy, cz) = (wx >> 2, wy >> 2, wz >> 2);
+    let r = hash3(cx, cy, cz, 991) % 1000;
+    let lx = (wx & 3) as i32;
+    let ly = (wy & 3) as i32;
+    let lz = (wz & 3) as i32;
+    let ox = (hash3(cx, cy, cz, 992) & 1) as i32 + 1;
+    let oy = (hash3(cx, cy, cz, 993) & 1) as i32 + 1;
+    let oz = (hash3(cx, cy, cz, 994) & 1) as i32 + 1;
+    let dist2 = (lx - ox) * (lx - ox) + (ly - oy) * (ly - oy) + (lz - oz) * (lz - oz);
+    if dist2 > 2 {
+        return None;
+    }
     let pick = |normal: u32, deepv: u32| Some(if deep { deepv } else { normal });
-    if (0..=128).contains(&wy) && r < 90 {
+    if (0..=128).contains(&wy) && r < 48 {
         return pick(BLOCK_COAL_ORE, BLOCK_DEEPSLATE_COAL_ORE);
     }
-    if (-24..=56).contains(&wy) && (100..165).contains(&r) {
+    if (-24..=56).contains(&wy) && (50..88).contains(&r) {
         return pick(BLOCK_IRON_ORE, BLOCK_DEEPSLATE_IRON_ORE);
     }
-    if (-16..=96).contains(&wy) && (170..215).contains(&r) {
+    if (-16..=96).contains(&wy) && (90..118).contains(&r) {
         return pick(BLOCK_COPPER_ORE, BLOCK_DEEPSLATE_COPPER_ORE);
     }
-    if (-48..=30).contains(&wy) && (220..240).contains(&r) {
+    if (-48..=30).contains(&wy) && (120..134).contains(&r) {
         return pick(BLOCK_GOLD_ORE, BLOCK_DEEPSLATE_GOLD_ORE);
     }
-    if (-60..=14).contains(&wy) && (245..275).contains(&r) {
+    if (-60..=14).contains(&wy) && (136..152).contains(&r) {
         return pick(BLOCK_REDSTONE_ORE, BLOCK_DEEPSLATE_REDSTONE_ORE);
     }
-    if (-60..=28).contains(&wy) && (280..296).contains(&r) {
+    if (-60..=28).contains(&wy) && (154..164).contains(&r) {
         return pick(BLOCK_LAPIS_ORE, BLOCK_DEEPSLATE_LAPIS_ORE);
     }
-    if (-60..=14).contains(&wy) && (300..310).contains(&r) {
+    if (-60..=14).contains(&wy) && (166..174).contains(&r) && dist2 <= 1 {
         return pick(BLOCK_DIAMOND_ORE, BLOCK_DEEPSLATE_DIAMOND_ORE);
     }
     None
 }
 
 fn is_tree_origin(tx: i32, tz: i32, th: i32) -> bool {
-    th >= 63 && hash3(tx, 0, tz, 555) % 1000 < 11
+    if th < 63 {
+        return false;
+    }
+    let b = biome_at(tx, tz);
+    let chance = match b {
+        Biome::Forest => 24,
+        Biome::SnowyTaiga => 16,
+        Biome::Plains => 6,
+        Biome::Desert => 0,
+    };
+    chance > 0 && (hash3(tx, 0, tz, 555) % 1000) < chance
 }
 
+static CHUNK_CACHE: OnceLock<RwLock<HashMap<(i32, i32), Vec<u8>>>> = OnceLock::new();
+
 /// Generates a natural overworld chunk: fractal terrain, oceans, beaches, caves, ores,
-/// bedrock/deepslate, oak trees, grass and flowers.
+/// bedrock/deepslate, oak trees, grass and flowers (cached for zero-CPU re-reads).
 pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
+    let cache = CHUNK_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read() {
+        if let Some(cached) = guard.get(&(chunk_x, chunk_z)) {
+            return (58, cached.clone());
+        }
+    }
     let mut writer = Vec::new();
     let dimension = 0i32; // Overworld
     let sub_chunk_count = 24u32; // -4..20 (-64 to 320)
@@ -584,6 +686,7 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
             let wx = chunk_x * 16 + lx;
             let wz = chunk_z * 16 + lz;
             let h = natural_surface_height(wx, wz);
+            let biome = biome_at(wx, wz);
             let beach = h <= SEA_LEVEL + 1;
             let top_water_floor_gravel = hash3(wx, 0, wz, 17) % 4 == 0;
 
@@ -594,12 +697,29 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
                     BLOCK_BEDROCK
                 } else if wy == h {
                     if beach {
-                        if h < SEA_LEVEL && top_water_floor_gravel { BLOCK_GRAVEL } else { BLOCK_SAND }
+                        if h < SEA_LEVEL && top_water_floor_gravel {
+                            BLOCK_GRAVEL
+                        } else if h < SEA_LEVEL && hash3(wx, 1, wz, 18) % 8 == 0 {
+                            BLOCK_CLAY
+                        } else {
+                            BLOCK_SAND
+                        }
                     } else {
-                        BLOCK_GRASS
+                        match biome {
+                            Biome::Desert => BLOCK_SAND,
+                            Biome::SnowyTaiga => BLOCK_SNOW,
+                            Biome::Plains | Biome::Forest => BLOCK_GRASS,
+                        }
                     }
                 } else if wy >= h - 3 {
-                    if beach { BLOCK_SAND } else { BLOCK_DIRT }
+                    if beach {
+                        BLOCK_SAND
+                    } else {
+                        match biome {
+                            Biome::Desert => BLOCK_SANDSTONE,
+                            _ => BLOCK_DIRT,
+                        }
+                    }
                 } else {
                     let deep = wy < 0 || (wy < 8 && hash3(wx, wy, wz, 9) % 8 < (8 - wy) as u32);
                     if wy > -60 && wy < h - 6 && cave_at(wx, wy, wz) == Cave::Carved {
@@ -617,35 +737,60 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
                 }
             }
 
-            // Oceans / lakes
+            // Oceans / lakes (frozen surface in SnowyTaiga)
             if h < SEA_LEVEL {
                 for wy in (h + 1)..=SEA_LEVEL {
-                    set(lx, wy, lz, BLOCK_WATER, true);
+                    let fluid = if wy == SEA_LEVEL && biome == Biome::SnowyTaiga {
+                        BLOCK_ICE
+                    } else {
+                        BLOCK_WATER
+                    };
+                    set(lx, wy, lz, fluid, true);
                 }
             }
 
-            // Grass tufts and flowers on dry grass
+            // Surface vegetation (grass, flowers, desert cactus)
             if !beach {
                 let r = hash3(wx, 1, wz, 321) % 100;
-                if r < 9 {
-                    set(lx, h + 1, lz, BLOCK_SHORT_GRASS, true);
-                } else if r < 11 {
-                    let f = if hash3(wx, 2, wz, 322) & 1 == 0 { BLOCK_POPPY } else { BLOCK_DANDELION };
-                    set(lx, h + 1, lz, f, true);
+                match biome {
+                    Biome::Desert => {
+                        if r == 0 && (wx & 1) == 0 && (wz & 1) == 0 {
+                            let ch = 2 + (hash3(wx, 4, wz, 323) % 2) as i32;
+                            for dy in 1..=ch {
+                                set(lx, h + dy, lz, BLOCK_CACTUS, true);
+                            }
+                        }
+                    }
+                    Biome::Plains | Biome::Forest => {
+                        if r < 9 {
+                            set(lx, h + 1, lz, BLOCK_SHORT_GRASS, true);
+                        } else if r < 11 {
+                            let f = if hash3(wx, 2, wz, 322) & 1 == 0 { BLOCK_POPPY } else { BLOCK_DANDELION };
+                            set(lx, h + 1, lz, f, true);
+                        }
+                    }
+                    Biome::SnowyTaiga => {}
                 }
             }
         }
     }
 
-    // Oak trees (deterministic per world position so they cross chunk borders cleanly)
+    // Biome-aware trees (Oak, Birch, Spruce) crossing chunk borders cleanly
     for tx in (chunk_x * 16 - 2)..(chunk_x * 16 + 18) {
         for tz in (chunk_z * 16 - 2)..(chunk_z * 16 + 18) {
             let th = natural_surface_height(tx, tz);
             if !is_tree_origin(tx, tz, th) {
                 continue;
             }
-            let trunk = 4 + (hash3(tx, 3, tz, 556) % 3) as i32;
-            // Leaves
+            let biome = biome_at(tx, tz);
+            let (log_id, leaf_id, trunk) = match biome {
+                Biome::SnowyTaiga => (BLOCK_SPRUCE_LOG, BLOCK_SPRUCE_LEAVES, 5 + (hash3(tx, 3, tz, 556) % 3) as i32),
+                Biome::Forest if hash3(tx, 5, tz, 558) % 3 == 0 => {
+                    (BLOCK_BIRCH_LOG, BLOCK_BIRCH_LEAVES, 5 + (hash3(tx, 3, tz, 556) % 2) as i32)
+                }
+                _ => (BLOCK_OAK_WOOD, BLOCK_OAK_LEAVES, 4 + (hash3(tx, 3, tz, 556) % 3) as i32),
+            };
+            // Leaves (aligned properly to trunk top)
             for dy in (trunk - 2)..=(trunk + 1) {
                 let radius: i32 = if dy >= trunk { 1 } else { 2 };
                 for dx in -radius..=radius {
@@ -653,9 +798,12 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
                         if radius == 2 && dx.abs() == 2 && dz.abs() == 2 && hash3(tx + dx, dy, tz + dz, 557) & 1 == 0 {
                             continue;
                         }
+                        if dy == trunk + 1 && dx.abs() == 1 && dz.abs() == 1 {
+                            continue;
+                        }
                         let (lx, lz) = (tx + dx - chunk_x * 16, tz + dz - chunk_z * 16);
                         if (0..16).contains(&lx) && (0..16).contains(&lz) {
-                            set(lx, th + 1 + dy, lz, BLOCK_OAK_LEAVES, true);
+                            set(lx, th + dy, lz, leaf_id, true);
                         }
                     }
                 }
@@ -664,7 +812,7 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
             let (lx, lz) = (tx - chunk_x * 16, tz - chunk_z * 16);
             if (0..16).contains(&lx) && (0..16).contains(&lz) {
                 for dy in 1..=trunk {
-                    set(lx, th + dy, lz, BLOCK_OAK_WOOD, false);
+                    set(lx, th + dy, lz, log_id, false);
                 }
             }
         }
@@ -677,10 +825,11 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
         write_subchunk_from_blocks(&mut chunk_data, blocks);
     }
 
-    // 24 Biome sections (Plains = 1)
+    // 24 Biome sections using chunk center biome ID
+    let center_biome_id = biome_at(chunk_x * 16 + 8, chunk_z * 16 + 8).bedrock_id();
     for _ in 0..24 {
         chunk_data.push(1);
-        write_var_int(&mut chunk_data, 1);
+        write_var_int(&mut chunk_data, center_biome_id);
     }
 
     // Border block count = 0
@@ -689,6 +838,13 @@ pub fn encode_world_chunk(chunk_x: i32, chunk_z: i32) -> (u16, Vec<u8>) {
     write_var_uint(&mut writer, chunk_data.len() as u32);
     writer.extend_from_slice(&chunk_data);
     writer.push(0); // client_biome_update: false
+
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= 512 {
+            guard.clear();
+        }
+        guard.insert((chunk_x, chunk_z), writer.clone());
+    }
 
     (58, writer)
 }

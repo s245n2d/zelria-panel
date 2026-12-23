@@ -25,6 +25,8 @@ pub struct RakNetServer {
     socket: Arc<UdpSocket>,
     ice_packets: mpsc::Sender<(Bytes, SocketAddr)>,
     sessions: Arc<RwLock<HashMap<SocketAddr, RakNetSession>>>,
+    bedrock_txs: Arc<RwLock<HashMap<SocketAddr, mpsc::UnboundedSender<Vec<u8>>>>>,
+    world_mgr: Arc<crate::game::WorldManager>,
     online_players: Arc<AtomicU32>,
     start_time: Instant,
 }
@@ -33,6 +35,7 @@ impl RakNetServer {
     pub async fn bind(
         config: ServerConfig,
         online_players: Arc<AtomicU32>,
+        world_mgr: Arc<crate::game::WorldManager>,
     ) -> std::io::Result<(Self, IceSocket)> {
         let server_guid: u64 = rand::thread_rng().r#gen::<u64>() & 0x7FFF_FFFF_FFFF_FFFF;
         let bind_addr = format!("{}:{}", config.bind_address, config.port);
@@ -55,6 +58,8 @@ impl RakNetServer {
                 socket: socket.clone(),
                 ice_packets,
                 sessions: Arc::new(RwLock::new(HashMap::new())),
+                bedrock_txs: Arc::new(RwLock::new(HashMap::new())),
+                world_mgr,
                 online_players,
                 start_time: Instant::now(),
             },
@@ -278,16 +283,50 @@ impl RakNetServer {
                 }
             }
             ID_DISCONNECTION_NOTIFICATION => {
-                let mut sessions = self.sessions.write().await;
-                sessions.remove(&peer_addr);
+                self.sessions.write().await.remove(&peer_addr);
+                self.bedrock_txs.write().await.remove(&peer_addr);
                 info!("[RakNet] Client {} disconnected.", peer_addr);
             }
             ID_GAME_PACKET => {
-                info!(
-                    "[Bedrock] Received 0xFE Game Packet Batch ({} bytes) from {}",
-                    payload.len(),
-                    peer_addr
-                );
+                let tx = {
+                    let existing = self.bedrock_txs.read().await.get(&peer_addr).cloned();
+                    if let Some(tx) = existing {
+                        tx
+                    } else {
+                        let (in_tx, in_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+                        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+                        let transport = Arc::new(crate::nethernet::BedrockTransport::RakNet {
+                            addr: peer_addr,
+                            rx: tokio::sync::Mutex::new(in_rx),
+                            tx: out_tx,
+                        });
+                        let wm = self.world_mgr.clone();
+                        tokio::spawn(async move {
+                            crate::nethernet::handle_bedrock_transport(transport, wm).await;
+                        });
+                        let sessions = self.sessions.clone();
+                        let sock = self.socket.clone();
+                        tokio::spawn(async move {
+                            while let Some(batch) = out_rx.recv().await {
+                                let mut full = Vec::with_capacity(1 + batch.len());
+                                full.push(ID_GAME_PACKET);
+                                full.extend_from_slice(&batch);
+                                let frame = {
+                                    let mut guard = sessions.write().await;
+                                    guard.get_mut(&peer_addr).map(|s| s.build_reliable_ordered_frameset(&full))
+                                };
+                                if let Some(pkt) = frame {
+                                    let _ = sock.send_to(&pkt, peer_addr).await;
+                                } else {
+                                    break;
+                                }
+                            }
+                        });
+                        self.bedrock_txs.write().await.insert(peer_addr, in_tx.clone());
+                        in_tx
+                    }
+                };
+                let _ = tx.send(payload.to_vec());
             }
             _ => {
                 debug!(

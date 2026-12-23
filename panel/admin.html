@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zelria | 運営管理</title>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Lato', sans-serif; background: #ecf0f1; color: #2c3e50; font-size: 15px; }
+    a { color: inherit; text-decoration: none; }
+
+    header { background: #2c3e50; height: 56px; display: flex; align-items: center; padding: 0 20px; color: #fff; position: sticky; top: 0; z-index: 30; }
+    header .logo { font-weight: 900; font-size: 22px; letter-spacing: .5px; }
+    header .logo span { color: #2ecc71; }
+    .badge-admin { margin-left: 10px; background: #e74c3c; color: #fff; font-size: 11px; font-weight: 900; padding: 2px 8px; border-radius: 4px; }
+    header .right { margin-left: auto; font-size: 13px; display: flex; align-items: center; gap: 12px; }
+    header .right a { border: 1px solid rgba(255,255,255,.3); padding: 5px 11px; border-radius: 4px; font-weight: 700; font-size: 12px; }
+    header .right a:hover { background: rgba(255,255,255,.1); }
+
+    .wrap { display: flex; min-height: calc(100vh - 56px); }
+    nav { width: 210px; background: #34495e; padding-top: 10px; flex-shrink: 0; }
+    nav .item { display: flex; align-items: center; gap: 12px; padding: 13px 22px; color: #bdc3c7; cursor: pointer; font-weight: 700; border-left: 4px solid transparent; }
+    nav .item:hover { background: #3d566e; color: #fff; }
+    nav .item.active { background: #2c3e50; color: #fff; border-left-color: #2ecc71; }
+    nav .item svg { width: 18px; height: 18px; }
+
+    main { flex: 1; padding: 28px; max-width: 1040px; }
+    .page { display: none; }
+    .page.active { display: block; }
+    h2 { font-size: 22px; font-weight: 900; margin-bottom: 18px; }
+
+    .box { background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 20px; overflow-x: auto; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); }
+    .stats div { padding: 20px 14px; text-align: center; border-right: 1px solid #ecf0f1; }
+    .stats div:last-child { border-right: 0; }
+    .stats .k { font-size: 12px; color: #95a5a6; font-weight: 700; }
+    .stats .v { font-size: 22px; font-weight: 900; margin-top: 4px; color: #2c3e50; }
+    .stats .v.green { color: #27ae60; }
+    .stats .v.orange { color: #e67e22; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 620px; }
+    th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid #ecf0f1; }
+    th { background: #f8f9fa; color: #7f8c8d; font-size: 12px; font-weight: 900; }
+    tr:last-child td { border-bottom: 0; }
+
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 12px; font-size: 11px; font-weight: 900; color: #fff; }
+    .pill.on, .pill.answered { background: #2ecc71; }
+    .pill.sleep { background: #3498db; }
+    .pill.off, .pill.closed { background: #95a5a6; }
+    .pill.open { background: #e67e22; }
+
+    .btn { border: 0; cursor: pointer; font-family: inherit; font-weight: 900; font-size: 12px; padding: 7px 14px; border-radius: 4px; color: #fff; background: #27ae60; }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.red { background: #e74c3c; }
+    .btn.blue { background: #3498db; }
+    .btn.gray { background: #7f8c8d; }
+
+    input { border: 1px solid #dcdde1; border-radius: 4px; padding: 9px 12px; font-size: 14px; font-family: inherit; color: #2c3e50; }
+    .tkt-card { padding: 18px 22px; border-bottom: 1px solid #ecf0f1; }
+    .tkt-card:last-child { border-bottom: 0; }
+    .msg-box { background: #f8f9fa; border: 1px solid #ecf0f1; border-radius: 4px; padding: 12px; max-height: 260px; overflow-y: auto; display: grid; gap: 8px; margin: 12px 0; }
+    .msg { padding: 9px 12px; border-radius: 4px; font-size: 13px; background: #fff; border-left: 3px solid #3498db; }
+    .msg.support { border-left-color: #27ae60; background: #f0fdf4; }
+
+    .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #2c3e50; color: #fff; padding: 12px 22px; border-radius: 4px; font-weight: 700; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 99; }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 780px) {
+      #admin-email { display: none; }
+      .wrap { display: block; }
+      nav { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; height: 60px; padding: 0 4px; display: flex; overflow-x: auto; z-index: 100; }
+      nav .item { flex: 1 0 auto; min-width: 70px; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 8px; font-size: 10px; border-left: 0; border-top: 3px solid transparent; white-space: nowrap; }
+      nav .item.active { border-left: 0; border-top-color: #2ecc71; }
+      main { padding: 14px 12px 80px; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .stats div { border-bottom: 1px solid #ecf0f1; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">Zel<span>ria</span></div>
+    <span class="badge-admin">運営管理</span>
+    <div class="right">
+      <span id="admin-email">--</span>
+      <a href="/panel">通常パネルへ</a>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <nav>
+      <div class="item active" data-p="overview"><i data-lucide="activity"></i>概要・ノード</div>
+      <div class="item" data-p="tickets"><i data-lucide="life-buoy"></i>チケット <span id="tkt-badge"></span></div>
+      <div class="item" data-p="rooms"><i data-lucide="server"></i>全部屋管理</div>
+      <div class="item" data-p="users"><i data-lucide="users"></i>ユーザー・ジェム</div>
+      <div class="item" data-p="inquiries"><i data-lucide="mail"></i>お問い合わせ</div>
+    </nav>
+
+    <main>
+      <div id="auth-err" class="box" style="display:none;padding:24px;border-left:4px solid #e74c3c">
+        <b>運営者アカウントでログインしていません。</b>
+        <p style="margin-top:8px"><a href="/login" style="color:#27ae60;font-weight:700">ログイン画面へ移動 →</a></p>
+      </div>
+
+      <section class="page active" id="p-overview">
+        <h2>運営概要</h2>
+        <div class="box">
+          <div class="stats">
+            <div><div class="k">登録ユーザー数</div><div class="v" id="k-users">--</div></div>
+            <div><div class="k">総部屋数</div><div class="v" id="k-rooms">--</div></div>
+            <div><div class="k">オンライン部屋</div><div class="v green" id="k-online">--</div></div>
+            <div><div class="k">未対応チケット</div><div class="v orange" id="k-tickets">--</div></div>
+          </div>
+        </div>
+
+        <h2>ホストノード状態（SDJ / 192.168.0.180）</h2>
+        <div class="box">
+          <div class="stats">
+            <div><div class="k">CPU Load (1m)</div><div class="v" id="n-cpu">--</div></div>
+            <div><div class="k">メモリ使用量</div><div class="v" id="n-mem">--</div></div>
+            <div><div class="k">Swap / zram</div><div class="v" id="n-swap">--</div></div>
+            <div><div class="k">ディスク空き</div><div class="v" id="n-disk">--</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="p-tickets">
+        <h2>サポートチケット一覧</h2>
+        <div class="box" id="tickets-wrap" style="padding:18px">読み込み中…</div>
+      </section>
+
+      <section class="page" id="p-rooms">
+        <h2>全ユーザーの部屋一覧</h2>
+        <div class="box">
+          <table>
+            <thead><tr><th>部屋</th><th>オーナー</th><th>ソフト</th><th>ポート</th><th>部屋残高</th><th>状態</th><th>操作</th></tr></thead>
+            <tbody id="rooms-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="page" id="p-users">
+        <h2>ユーザー・ジェム管理</h2>
+        <div class="box">
+          <table>
+            <thead><tr><th>メールアドレス</th><th>保有ジェム</th><th>本日視聴</th><th>メモリ上限</th><th>ジェム調整</th></tr></thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="page" id="p-inquiries">
+        <h2>Web お問い合わせ一覧（/contact）</h2>
+        <div class="box" id="inq-wrap" style="padding:18px">読み込み中…</div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const adminEmail = localStorage.getItem('zelria_email') || '';
+    document.getElementById('admin-email').textContent = adminEmail || '未ログイン';
+
+    function toast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    document.querySelectorAll('nav .item').forEach(el => {
+      el.onclick = () => {
+        document.querySelectorAll('nav .item').forEach(x => x.classList.remove('active'));
+        document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));
+        el.classList.add('active');
+        document.getElementById('p-' + el.dataset.p).classList.add('active');
+      };
+    });
+
+    async function loadAdmin() {
+      try {
+        const r = await fetch('/api/admin/overview?admin=' + encodeURIComponent(adminEmail), { cache: 'no-store' });
+        if (r.status === 403) {
+          document.getElementById('auth-err').style.display = 'block';
+          return;
+        }
+        const d = await r.json();
+        document.getElementById('auth-err').style.display = 'none';
+
+        document.getElementById('k-users').textContent = d.users.length;
+        document.getElementById('k-rooms').textContent = d.rooms.length;
+        document.getElementById('k-online').textContent = d.rooms.filter(x => x.online).length;
+        const openTkts = d.tickets.filter(x => x.status === 'open').length;
+        document.getElementById('k-tickets').textContent = openTkts;
+        document.getElementById('tkt-badge').textContent = openTkts > 0 ? `(${openTkts})` : '';
+
+        document.getElementById('n-cpu').textContent = d.node.cpu_load;
+        document.getElementById('n-mem').textContent = d.node.mem_used;
+        document.getElementById('n-swap').textContent = d.node.swap_used;
+        document.getElementById('n-disk').textContent = d.node.disk_avail;
+
+        document.getElementById('rooms-tbody').innerHTML = d.rooms.map(rm => {
+          const st = rm.online ? '<span class="pill on">オンライン</span>'
+            : (rm.sleeping ? '<span class="pill sleep">スリープ</span>' : '<span class="pill off">停止</span>');
+          const actBtn = rm.online
+            ? `<button class="btn red" onclick="adminRoomAction('${rm.email}','${rm.slug}','stop')">停止</button>`
+            : `<button class="btn" onclick="adminRoomAction('${rm.email}','${rm.slug}','start')">起動</button>`;
+          return `<tr>
+            <td><b>${rm.name}</b> (${rm.room}号室)</td>
+            <td>${rm.email}</td>
+            <td>${rm.software} ${rm.version}</td>
+            <td><code>${rm.port}</code></td>
+            <td>${(rm.room_gems || 0).toFixed(1)} 💎</td>
+            <td>${st}</td>
+            <td>${actBtn}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="7" style="color:#7f8c8d">部屋はまだありません</td></tr>';
+
+        document.getElementById('users-tbody').innerHTML = d.users.map(u => `<tr>
+          <td>${u.email}</td>
+          <td><b>${u.gems} 💎</b></td>
+          <td>${u.ad_count} 回</td>
+          <td>${u.mem_mb} MB</td>
+          <td style="display:flex;gap:6px">
+            <button class="btn" onclick="grantGems('${u.email}', 10)">+10</button>
+            <button class="btn blue" onclick="grantGems('${u.email}', 50)">+50</button>
+            <button class="btn red" onclick="grantGems('${u.email}', -10)">-10</button>
+          </td>
+        </tr>`).join('');
+
+        const tw = document.getElementById('tickets-wrap');
+        tw.style.padding = d.tickets.length ? '0' : '22px';
+        tw.innerHTML = d.tickets.map(t => {
+          const msgs = (t.messages || []).map(m =>
+            `<div class="msg ${m.sender}"><b>${m.sender === 'support' ? 'Zelria サポート' : t.email}</b><br>${m.text}</div>`
+          ).join('');
+          return `<div class="tkt-card">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <code style="background:#ecf0f1;padding:2px 7px;border-radius:4px;font-size:12px">${t.id}</code>
+              <span class="pill ${t.status}">${t.status}</span>
+              <b>${t.subject}</b>
+              <span style="color:#7f8c8d;font-size:12px">${t.category} / ${t.email} ${t.room ? '(' + t.room + ')' : ''}</span>
+              ${t.status !== 'closed' ? `<button class="btn gray" style="margin-left:auto" onclick="adminCloseTicket('${t.id}')">解決済みにする</button>` : ''}
+            </div>
+            <div class="msg-box">${msgs}</div>
+            ${t.status !== 'closed' ? `<div style="display:flex;gap:8px">
+              <input id="reply-${t.id}" placeholder="サポートとして返信を入力…" style="flex:1">
+              <button class="btn" onclick="adminReplyTicket('${t.id}')">返信送信</button>
+            </div>` : ''}
+          </div>`;
+        }).join('') || '<span style="color:#7f8c8d">チケットはまだありません</span>';
+
+        const iw = document.getElementById('inq-wrap');
+        iw.style.padding = d.inquiries.length ? '0' : '22px';
+        iw.innerHTML = d.inquiries.map(q => `<div class="tkt-card">
+          <div><b>${q.name}</b> <span style="color:#7f8c8d;font-size:13px">&lt;${q.email}&gt;</span></div>
+          <p style="margin-top:6px;white-space:pre-wrap;color:#555;font-size:14px">${q.message}</p>
+        </div>`).join('') || '<span style="color:#7f8c8d">お問い合わせはまだありません</span>';
+      } catch (_) {}
+    }
+
+    async function adminRoomAction(email, slug, action) {
+      await fetch(`/api/admin/room-action?admin=${encodeURIComponent(adminEmail)}&email=${encodeURIComponent(email)}&slug=${encodeURIComponent(slug)}&action=${action}`, { method: 'POST' });
+      toast(`${slug} を ${action} しました`);
+      setTimeout(loadAdmin, 1000);
+    }
+
+    async function grantGems(email, delta) {
+      await fetch(`/api/admin/grant-gems?admin=${encodeURIComponent(adminEmail)}`, {
+        method: 'POST',
+        body: JSON.stringify({ email, delta })
+      });
+      toast(`${email} に ${delta > 0 ? '+' : ''}${delta} 💎 反映しました`);
+      loadAdmin();
+    }
+
+    async function adminReplyTicket(id) {
+      const inp = document.getElementById('reply-' + id);
+      const msg = inp.value.trim();
+      if (!msg) return;
+      await fetch(`/api/admin/ticket-reply?admin=${encodeURIComponent(adminEmail)}&id=${encodeURIComponent(id)}`, {
+        method: 'POST',
+        body: JSON.stringify({ message: msg })
+      });
+      inp.value = '';
+      toast('サポート返信を送信しました');
+      loadAdmin();
+    }
+
+    async function adminCloseTicket(id) {
+      await fetch(`/api/admin/ticket-close?admin=${encodeURIComponent(adminEmail)}&id=${encodeURIComponent(id)}`, { method: 'POST' });
+      toast('チケットを解決済みにしました');
+      loadAdmin();
+    }
+
+    loadAdmin();
+    setInterval(loadAdmin, 10000);
+    lucide.createIcons();
+  </script>
+</body>
+</html>

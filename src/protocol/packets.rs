@@ -30,8 +30,11 @@ pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
 pub const ID_ADD_ACTOR: u16 = 13;
 pub const ID_REMOVE_ACTOR: u16 = 14;
+pub const ID_ADD_ITEM_ACTOR: u16 = 15;
+pub const ID_TAKE_ITEM_ACTOR: u16 = 17;
 pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_UPDATE_BLOCK: u16 = 21;
+pub const ID_LEVEL_EVENT: u16 = 25;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
@@ -203,6 +206,15 @@ impl PlayerSkin {
         write_string(buf, "true"); // is_trusted
         write_string(buf, ""); // profile_hash
     }
+}
+
+pub fn encode_disconnect(message: &str) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16 + message.len() * 2);
+    write_var_int(&mut buf, 0); // DisconnectReason::Disconnected (0)
+    buf.push(0); // hide_disconnect_screen = false
+    write_string(&mut buf, message);
+    write_string(&mut buf, message); // filtered_message
+    (ID_DISCONNECT, buf)
 }
 
 // --- Serverbound Packet Parsers ---
@@ -404,6 +416,9 @@ pub struct PlayerInputTick {
     pub head_yaw: f32,
     pub start_using_item: bool,
     pub punched_blocks: Vec<(i32, i32, i32)>,
+    pub placed_blocks: Vec<(i32, i32, i32, u8, i16)>,
+    pub break_starts: Vec<(i32, i32, i32)>,
+    pub break_aborts: Vec<(i32, i32, i32)>,
 }
 
 fn skip_network_item_descriptor(cursor: &mut Cursor<&[u8]>) -> Option<()> {
@@ -462,13 +477,15 @@ pub fn parse_player_auth_input(payload: &[u8]) -> Option<PlayerInputTick> {
     let _dz = read_f32(&mut cursor)?;
 
     let mut punched_blocks = Vec::new();
+    let mut placed_blocks = Vec::new();
+    let mut break_starts = Vec::new();
+    let mut break_aborts = Vec::new();
 
     // Optional trailing sections:
     // 1. item_interaction: bool
     if let Some(has_item_interaction) = read_u8(&mut cursor) {
         if has_item_interaction != 0 {
             start_using_item = true;
-            // Skip PlayerInventoryAction if possible so we can also read block_actions
             let _ = (|| -> Option<()> {
                 let legacy_req_id = read_var_int(&mut cursor)?;
                 let has_legacy = read_u8(&mut cursor)? != 0;
@@ -496,15 +513,38 @@ pub fn parse_player_auth_input(payload: &[u8]) -> Option<PlayerInputTick> {
                     skip_network_item_descriptor(&mut cursor)?;
                 }
                 // PlayerUseItemTransactionData
-                let _action_type = read_var_int(&mut cursor)?;
+                let action_type = read_var_int(&mut cursor)?;
                 let _trigger_type = read_u8(&mut cursor)?;
                 let (bx, by, bz) = read_block_pos(&mut cursor)?;
-                if (bx != 0 || by != 0 || bz != 0) && by == 100 {
-                    punched_blocks.push((bx, by, bz));
+                let face = read_u8(&mut cursor)?;
+                let hotbar = read_var_int(&mut cursor)?.clamp(0, 8) as u8;
+                let _hand = read_u8(&mut cursor)?;
+                let held_item_id = read_i16(&mut cursor)?;
+                // Finish skipping rest of HeldItem
+                let _stack_size = read_u16(&mut cursor)?;
+                let _aux = read_var_uint(&mut cursor)?;
+                if read_u8(&mut cursor)? != 0 {
+                    let _net_id = read_var_int(&mut cursor)?;
                 }
-                let _face = read_u8(&mut cursor)?;
-                let _hotbar = read_var_int(&mut cursor)?;
-                skip_network_item_descriptor(&mut cursor)?;
+                let _block_rid = read_var_uint(&mut cursor)?;
+                let ulen = read_var_uint(&mut cursor)? as usize;
+                let pos = cursor.position() as usize;
+                if pos + ulen <= cursor.get_ref().len() {
+                    cursor.set_position((pos + ulen) as u64);
+                }
+                // action_type == 0 (ClickBlock): place block adjacent to clicked face
+                if action_type == 0 {
+                    let (dx, dy, dz) = match face {
+                        0 => (0, -1, 0),
+                        1 => (0, 1, 0),
+                        2 => (0, 0, -1),
+                        3 => (0, 0, 1),
+                        4 => (-1, 0, 0),
+                        5 => (1, 0, 0),
+                        _ => (0, 1, 0),
+                    };
+                    placed_blocks.push((bx + dx, by + dy, bz + dz, hotbar, held_item_id));
+                }
                 for _ in 0..6 {
                     let _ = read_f32(&mut cursor)?;
                 }
@@ -524,11 +564,15 @@ pub fn parse_player_auth_input(payload: &[u8]) -> Option<PlayerInputTick> {
                     let Some(action) = read_var_int(&mut cursor) else {
                         break;
                     };
-                    // StartDestroyBlock(0), AbortDestroyBlock(1), StopDestroyBlock(2), PredictDestroyBlock(26), ContinueDestroyBlock(27)
                     if matches!(action, 0 | 1 | 2 | 14 | 18 | 19 | 26 | 27) {
                         if let Some((bx, by, bz)) = read_block_pos(&mut cursor) {
                             let _face = read_var_int(&mut cursor);
-                            punched_blocks.push((bx, by, bz));
+                            match action {
+                                0 => break_starts.push((bx, by, bz)),
+                                1 => break_aborts.push((bx, by, bz)),
+                                2 | 14 | 26 => punched_blocks.push((bx, by, bz)),
+                                _ => {}
+                            }
                         }
                     } else {
                         break;
@@ -547,6 +591,9 @@ pub fn parse_player_auth_input(payload: &[u8]) -> Option<PlayerInputTick> {
         head_yaw,
         start_using_item,
         punched_blocks,
+        placed_blocks,
+        break_starts,
+        break_aborts,
     })
 }
 
@@ -656,6 +703,7 @@ pub fn encode_network_settings(compression_threshold: u16) -> (u16, Vec<u8>) {
     buf.push(0); // client_throttle_enabled = false
     buf.push(0); // client_throttle_threshold = 0
     buf.extend_from_slice(&0.0f32.to_le_bytes()); // client_throttle_scalar = 0.0
+    buf.push(0); // 1.26.70 trailing byte
     (ID_NETWORK_SETTINGS, buf)
 }
 
@@ -820,10 +868,86 @@ pub fn encode_item_registry() -> (u16, Vec<u8>) {
     (ID_ITEM_REGISTRY, ITEM_REGISTRY_PAYLOAD.to_vec())
 }
 
+fn write_creative_item_stack(buf: &mut Vec<u8>, network_id: i32, count: u16, block_runtime_id: u32) {
+    write_var_int(buf, network_id);
+    buf.extend_from_slice(&count.to_le_bytes());
+    write_var_uint(buf, 0); // metadata_value = 0
+    write_var_int(buf, block_runtime_id as i32);
+    if network_id == 0 {
+        write_var_uint(buf, 0);
+    } else {
+        write_var_uint(buf, 10);
+        buf.extend_from_slice(&[0u8; 10]);
+    }
+}
+
 pub fn encode_creative_content() -> (u16, Vec<u8>) {
-    let mut buf = Vec::with_capacity(4);
-    write_var_uint(&mut buf, 0);
-    write_var_uint(&mut buf, 0);
+    use crate::protocol::world::*;
+    let mut buf = Vec::with_capacity(2048);
+
+    // 4 Creative Groups (Category: 1=Construction, 2=Nature, 3=Equipment, 4=Items)
+    let groups: [(u8, &str, i32, u32); 4] = [
+        (1, "itemGroup.name.planks", 5, BLOCK_OAK_PLANKS),
+        (2, "itemGroup.name.grass", 2, BLOCK_GRASS),
+        (3, "itemGroup.name.sword", 318, 0),
+        (4, "itemGroup.name.ore", 306, 0),
+    ];
+    write_var_uint(&mut buf, groups.len() as u32);
+    for (cat, name, icon_id, icon_block) in groups {
+        buf.push(cat);
+        write_string(&mut buf, name);
+        write_creative_item_stack(&mut buf, icon_id, 1, icon_block);
+    }
+
+    // Core vanilla creative items (exact Bedrock 1.26.x NetworkIDs from item_registry.bin)
+    let items: [(i32, u32, u32); 34] = [
+        // Group 0: Construction
+        (1, BLOCK_STONE, 0),
+        (4, BLOCK_COBBLESTONE, 0),
+        (5, BLOCK_OAK_PLANKS, 0),
+        (17, BLOCK_OAK_WOOD, 0),
+        (20, BLOCK_GLASS, 0),
+        (35, BLOCK_WHITE_WOOL, 0),
+        (49, BLOCK_OBSIDIAN, 0),
+        (50, BLOCK_TORCH, 0),
+        (54, BLOCK_CHEST, 0),
+        (58, BLOCK_CRAFTING_TABLE, 0),
+        (61, BLOCK_FURNACE, 0),
+        (89, BLOCK_GLOWSTONE, 0),
+        // Group 1: Nature
+        (2, BLOCK_GRASS, 1),
+        (3, BLOCK_DIRT, 1),
+        (12, BLOCK_SAND, 1),
+        (13, BLOCK_GRAVEL, 1),
+        // Group 2: Equipment
+        (312, 0, 2), // wooden_pickaxe
+        (316, 0, 2), // stone_pickaxe
+        (299, 0, 2), // iron_pickaxe
+        (320, 0, 2), // diamond_pickaxe
+        (310, 0, 2), // wooden_sword
+        (314, 0, 2), // stone_sword
+        (309, 0, 2), // iron_sword
+        (318, 0, 2), // diamond_sword
+        (363, 0, 2), // bucket
+        (365, 0, 2), // water_bucket
+        // Group 3: Items & Food
+        (323, 0, 3), // stick
+        (304, 0, 3), // coal
+        (307, 0, 3), // iron_ingot
+        (308, 0, 3), // gold_ingot
+        (306, 0, 3), // diamond
+        (261, 0, 3), // bread
+        (273, 0, 3), // beef
+        (883, 0, 3), // apple
+    ];
+
+    write_var_uint(&mut buf, items.len() as u32);
+    for (idx, (net_id, block_id, group_idx)) in items.iter().enumerate() {
+        write_var_uint(&mut buf, (idx + 1) as u32); // CreativeItemNetworkID (1-based)
+        write_creative_item_stack(&mut buf, *net_id, 1, *block_id);
+        write_var_uint(&mut buf, *group_idx);
+    }
+
     (ID_CREATIVE_CONTENT, buf)
 }
 
@@ -1078,7 +1202,8 @@ fn write_network_item_stack_descriptor(buf: &mut Vec<u8>, item_id: i16, count: u
         write_var_uint(buf, 0); // aux_value = 0
         buf.push(1); // has_net_id: true
         write_var_int(buf, net_id);
-        write_var_uint(buf, 0); // block_runtime_id = 0
+        let block_rid = crate::protocol::world::item_to_place_block(item_id).unwrap_or(0);
+        write_var_uint(buf, block_rid);
         // 10 zero bytes: i16(0) empty NBT + i32(0) place_on + i32(0) destroy
         write_var_uint(buf, 10);
         buf.extend_from_slice(&[0u8; 10]);
@@ -1196,6 +1321,35 @@ pub fn encode_remove_actor(entity_unique_id: i64) -> (u16, Vec<u8>) {
     let mut buf = Vec::with_capacity(10);
     write_var_long(&mut buf, entity_unique_id);
     (ID_REMOVE_ACTOR, buf)
+}
+
+/// Encodes `CAddItemActor` (`15`) to spawn dropped item entities in the world.
+pub fn encode_add_item_actor(
+    unique_id: i64,
+    runtime_id: u64,
+    item_id: i16,
+    count: u16,
+    x: f32,
+    y: f32,
+    z: f32,
+) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(64);
+    write_var_long(&mut buf, unique_id);
+    write_var_ulong(&mut buf, runtime_id);
+    write_network_item_stack_descriptor(&mut buf, item_id, count, 1);
+    write_vec3(&mut buf, x, y, z);
+    write_vec3(&mut buf, 0.0, 0.15, 0.0); // slight pop-up velocity
+    write_var_uint(&mut buf, 0); // entity metadata len = 0
+    buf.push(0); // is_from_fishing = false
+    (ID_ADD_ITEM_ACTOR, buf)
+}
+
+/// Encodes `CTakeItemActor` (`17`) for item pickup animation & sound.
+pub fn encode_take_item_actor(item_runtime_id: u64, player_runtime_id: u64) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(16);
+    write_var_ulong(&mut buf, item_runtime_id);
+    write_var_ulong(&mut buf, player_runtime_id);
+    (ID_TAKE_ITEM_ACTOR, buf)
 }
 
 /// Encodes `CMoveActorAbsolute` (`18`) to update mob movements.
@@ -1427,6 +1581,15 @@ pub fn encode_stop_sound(sound_name: &str, stop_all: bool) -> (u16, Vec<u8>) {
 }
 
 /// Encodes `CLevelSoundEvent` (`123`) to play sound effects without entity attachments.
+/// Encodes `CLevelEvent` (`25`) for block break particles/sounds (event_id = 2001).
+pub fn encode_level_event(event_id: i32, x: f32, y: f32, z: f32, data: i32) -> (u16, Vec<u8>) {
+    let mut buf = Vec::with_capacity(24);
+    write_var_int(&mut buf, event_id);
+    write_vec3(&mut buf, x, y, z);
+    write_var_int(&mut buf, data);
+    (ID_LEVEL_EVENT, buf)
+}
+
 pub fn encode_level_sound_event(sound: &str, x: f32, y: f32, z: f32) -> (u16, Vec<u8>) {
     let mut buf = Vec::with_capacity(32 + sound.len());
     write_string(&mut buf, sound);

@@ -1,6 +1,7 @@
 pub mod config;
 pub mod game;
 pub mod nethernet;
+pub mod control;
 pub mod plugin;
 pub mod protocol;
 pub mod raknet;
@@ -39,17 +40,21 @@ async fn main() -> std::io::Result<()> {
         info!("[Zelria Core] Paper plugin system is disabled in config");
     }
 
+    let sleep_mode = std::env::var("ZELRIA_SLEEP_MSG").is_ok();
     let world_mgr = Arc::new(WorldManager::new(config.clone()));
-    if config.features.enable_mob_ai {
-        spawn_game_loop(world_mgr.clone());
-    } else {
-        info!("[Zelria Core] Mob AI game loop is disabled in config");
+    if !sleep_mode {
+        control::spawn_control_socket(world_mgr.clone());
+        if config.features.enable_mob_ai {
+            spawn_game_loop(world_mgr.clone());
+        } else {
+            info!("[Zelria Core] Mob AI game loop is disabled in config");
+        }
     }
 
     let online_players = Arc::new(AtomicU32::new(0));
 
     let (raknet_server, ice_socket) =
-        RakNetServer::bind(config.clone(), online_players.clone()).await?;
+        RakNetServer::bind(config.clone(), online_players.clone(), world_mgr.clone()).await?;
     let nethernet_server =
         NetherNetDiscoveryServer::new(config, ice_socket, online_players, world_mgr).await?;
 

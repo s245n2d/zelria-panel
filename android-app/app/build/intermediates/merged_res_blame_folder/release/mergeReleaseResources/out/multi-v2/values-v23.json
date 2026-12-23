@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "net.zelria.app-mergeReleaseResources-2:/values-v23/values-v23.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\root3\\.gradle\\caches\\8.10.2\\transforms\\689335e7e3b5e42e336a696ecac46c83\\transformed\\work-runtime-2.7.0\\res\\values-v23\\values-v23.xml",
+                    "from": {
+                        "startLines": "2,3",
+                        "startColumns": "4,4",
+                        "startOffsets": "55,121",
+                        "endColumns": "65,62",
+                        "endOffsets": "116,179"
+                    }
+                }
+            ]
+        }
+    ]
+}

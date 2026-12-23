@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>zelria.net — 無料・低遅延の日本発 Minecraft サーバーホスティング（統合版・Java版・クロスプレイ対応）</title>
+  <meta name="description" content="zelria.net は日本国内サーバーで低遅延に遊べる無料の Minecraft（マインクラフト）ホスティングサービスです。統合版（公式 BDS）・Java版（Paper）・クロスプレイ（Geyser）に対応し、参加時の自動起動や Google Drive バックアップ機能も備えています。" />
+  <link rel="canonical" href="https://zelria.net/" />
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2770247932482616" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Lato', -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', sans-serif; background: #ecf0f1; color: #2c3e50; line-height: 1.7; }
+    a { text-decoration: none; color: inherit; }
+
+    header { background: #2c3e50; color: #fff; height: 64px; display: flex; align-items: center; padding: 0 32px; position: sticky; top: 0; z-index: 20; }
+    .logo { font-size: 22px; font-weight: 900; letter-spacing: .5px; }
+    .logo span { color: #2ecc71; }
+    header nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-weight: 700; font-size: 14px; }
+    header nav a:hover { color: #2ecc71; }
+    .btn-nav { background: #27ae60; padding: 9px 20px; border-radius: 4px; color: #fff !important; transition: filter .15s; }
+    .btn-nav:hover { filter: brightness(1.08); }
+    @media (max-width: 680px) { header { padding: 0 16px; } header nav { gap: 12px; font-size: 12px; } .hide-sm { display: none; } }
+
+    .hero { background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%); color: #fff; text-align: center; padding: 84px 20px 96px; }
+    .hero h1 { font-size: 38px; font-weight: 900; margin-bottom: 16px; line-height: 1.3; }
+    .hero h1 span { color: #2ecc71; }
+    .hero p { font-size: 17px; color: #d5dbdb; max-width: 660px; margin: 0 auto 32px; }
+    .hero-btn { display: inline-flex; align-items: center; gap: 10px; background: #27ae60; color: #fff; font-size: 19px; font-weight: 900; padding: 17px 42px; border-radius: 5px; box-shadow: 0 4px 0 #1e8449; transition: transform .1s; }
+    .hero-btn:hover { filter: brightness(1.06); }
+    .hero-btn:active { transform: translateY(2px); }
+
+    .features { max-width: 1060px; margin: -42px auto 64px; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px; }
+    .card { background: #fff; padding: 26px 22px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.07); }
+    .card i { color: #27ae60; width: 30px; height: 30px; margin-bottom: 12px; }
+    .card h3 { font-size: 17px; font-weight: 900; margin-bottom: 8px; }
+    .card p { font-size: 14px; color: #5d6d7e; }
+
+    .section { max-width: 1040px; margin: 0 auto 68px; padding: 0 20px; }
+    .section h2 { font-size: 26px; font-weight: 900; margin-bottom: 10px; text-align: center; }
+    .section .lead { text-align: center; color: #5d6d7e; font-size: 14px; margin-bottom: 28px; }
+
+    .step-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .step { background: #fff; padding: 22px; border-radius: 6px; border-top: 4px solid #2ecc71; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+    .step .num { font-size: 12px; font-weight: 900; color: #27ae60; text-transform: uppercase; margin-bottom: 6px; }
+    .step h3 { font-size: 16px; font-weight: 900; margin-bottom: 6px; }
+    .step p { font-size: 13px; color: #5d6d7e; }
+
+    .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+    .gcard { background: #fff; border-radius: 6px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.07); display: flex; flex-direction: column; transition: transform .15s, box-shadow .15s; }
+    .gcard:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,.1); }
+    .gcard-body { padding: 18px 20px; flex: 1; }
+    .gcard-tag { display: inline-block; font-size: 11px; font-weight: 900; color: #27ae60; background: #ecfdf5; padding: 2px 8px; border-radius: 4px; margin-bottom: 8px; }
+    .gcard-body h3 { font-size: 16px; font-weight: 900; margin-bottom: 8px; line-height: 1.4; color: #2c3e50; }
+    .gcard-body p { font-size: 13px; color: #5d6d7e; }
+
+    footer { background: #2c3e50; color: #bdc3c7; text-align: center; padding: 34px 20px; font-size: 13px; }
+    footer a { color: #ecf0f1; }
+    footer a:hover { color: #2ecc71; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <a href="/" class="logo">zelria<span>.net</span></a>
+    <nav>
+      <a href="#features" class="hide-sm">特徴</a>
+      <a href="/guides">ガイド記事</a>
+      <a href="/about" class="hide-sm">運営者情報</a>
+      <a href="/contact" class="hide-sm">お問い合わせ</a>
+      <a href="/panel" class="btn-nav">管理パネルへ</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1>日本発・低遅延の無料マイクラサーバーを<span>今すぐ</span>。</h1>
+    <p>統合版（公式 BDS）・Java版（Paper）・クロスプレイ（Geyser）に完全対応。参加リクエストで自動起動し、普段は省電力スリープする次世代の無料 Minecraft サーバーホスティングです。</p>
+    <a href="/panel" class="hero-btn"><i data-lucide="play"></i> サーバーを作成・管理する</a>
+    <div style="margin-top:16px">
+      <a href="/download/zelria.apk" style="color:#d5f5e3;font-size:14px;font-weight:700;text-decoration:underline">Android アプリ版をダウンロード（動画報酬2倍 +20💎）</a>
+    </div>
+  </section>
+
+  <section class="features" id="features">
+    <div class="card">
+      <i data-lucide="zap"></i>
+      <h3>参加リクエストで自動起動</h3>
+      <p>普段は省電力スリープ状態で待機し、マイクラから接続すると自動で起動。無人状態が5分続くと自動停止するため無駄がありません。</p>
+    </div>
+    <div class="card">
+      <i data-lucide="layers"></i>
+      <h3>統合版・Java版・クロスプレイ</h3>
+      <p>公式 BDS（Bedrock）、高速な Paper（Java）、さらに Geyser による機種を超えたクロスプレイまでワンクリックで作成できます。</p>
+    </div>
+    <div class="card">
+      <i data-lucide="hard-drive"></i>
+      <h3>Google Drive へ直接バックアップ</h3>
+      <p>大切な建築ワールドを専用形式（.zelword）で保存し、ご自身の Google Drive へ直接バックアップ・復元できます。</p>
+    </div>
+    <div class="card">
+      <i data-lucide="globe"></i>
+      <h3>日本国内ノードで低遅延</h3>
+      <p>海外製無料サーバーに多い 200ms 超のラグを抑え、日本国内から快適な応答速度でマルチプレイを楽しめます。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>サーバー作成から参加までの3ステップ</h2>
+    <p class="lead">専門知識やポート開放は不要。ブラウザだけで3分で始められます。</p>
+    <div class="step-grid">
+      <div class="step">
+        <div class="num">Step 1</div>
+        <h3>部屋（サーバー）を作成</h3>
+        <p>管理パネルにログインし、遊びたいエディション（統合版 BDS / Java版 Paper / クロスプレイ）とバージョンを選びます。</p>
+      </div>
+      <div class="step">
+        <div class="num">Step 2</div>
+        <h3>アドレスを友達に共有</h3>
+        <p>部屋ごとに専用の接続アドレス（例：n1.addns.net:ポート番号）が自動発行されます。ワンクリックで招待文をコピーできます。</p>
+      </div>
+      <div class="step">
+        <div class="num">Step 3</div>
+        <h3>マイクラから接続してプレイ</h3>
+        <p>マインクラフトの「サーバーを追加」にアドレスとポートを入力すれば、いつでも仲間とマルチプレイを始められます。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>マイクラサーバー運用・接続ガイド記事</h2>
+    <p class="lead">初心者でも迷わずマルチプレイを楽しめるよう、図解付きで詳しく解説しています。</p>
+    <div class="guide-grid">
+      <a class="gcard" href="/guides/bedrock-connect">
+        <div class="gcard-body">
+          <span class="gcard-tag">接続ガイド</span>
+          <h3>【完全版】Minecraft 統合版（Bedrock）で外部サーバーに接続する方法</h3>
+          <p>Windows・iPhone・Android・Switch など機種別の接続手順と、よくある入力ミスの防ぎ方を図解します。</p>
+        </div>
+      </a>
+      <a class="gcard" href="/guides/java-vs-bedrock">
+        <div class="gcard-body">
+          <span class="gcard-tag">比較・選び方</span>
+          <h3>【徹底比較】Java版（Paper）・統合版（BDS）・クロスプレイの違いと選び方</h3>
+          <p>友達の遊んでいる機種に合わせてどのサーバーソフトを選ぶべきか、メリット・注意点をわかりやすく整理しました。</p>
+        </div>
+      </a>
+      <a class="gcard" href="/guides/server-optimization">
+        <div class="gcard-body">
+          <span class="gcard-tag">技術解説</span>
+          <h3>なぜマイクラサーバーは重いのか？描画距離・zram・Paper 軽量化の仕組み</h3>
+          <p>チャンク読み込み・エンティティ処理・メモリ管理の観点から、少ないリソースでもラグを減らす最適化手法を解説します。</p>
+        </div>
+      </a>
+      <a class="gcard" href="/guides/world-backup-guide">
+        <div class="gcard-body">
+          <span class="gcard-tag">安全運用</span>
+          <h3>ワールドデータを絶対に失わないためのバックアップ完全ガイド</h3>
+          <p>荒らし対策やアップデート前の注意点、Google Drive を使った安全なワールド保管と復元手順を紹介します。</p>
+        </div>
+      </a>
+      <a class="gcard" href="/guides/multiplayer-troubleshoot">
+        <div class="gcard-body">
+          <span class="gcard-tag">トラブル解決</span>
+          <h3>「サーバーに接続できません」が出たときの原因別チェックリスト</h3>
+          <p>バージョン不一致・ポート入力ミス・スリープ待機状態など、接続エラー時に確認すべき項目を順番にまとめました。</p>
+        </div>
+      </a>
+    </div>
+    <p style="text-align:center;margin-top:22px"><a href="/guides" style="color:#27ae60;font-weight:900;font-size:15px">すべてのガイド記事一覧を見る →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>よくある質問 (FAQ)</h2>
+    <p class="lead">ご利用前によくいただく質問をまとめました。</p>
+    <div class="step-grid">
+      <div class="step">
+        <h3>本当に無料で使えますか？</h3>
+        <p>はい。アカウント作成時に初回ジェムが付与され、ログインボーナス等を活用して無料でサーバーを運用できます。クレジットカード登録は不要です。</p>
+      </div>
+      <div class="step">
+        <h3>自宅PCのポート開放は必要ですか？</h3>
+        <p>不要です。zelria.net がクラウド側の専用プロキシ経由でポートを自動割り当てするため、ルーター設定を触らず安全に公開できます。</p>
+      </div>
+      <div class="step">
+        <h3>遊んでいない間のデータはどうなりますか？</h3>
+        <p>プレイヤーが0人になると5分後に自動でスリープ停止しますが、建築データや持ち物はそのまま保存され、次回の参加時に続きから遊べます。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div style="margin-bottom:12px;display:flex;justify-content:center;gap:20px;flex-wrap:wrap">
+      <a href="/guides">ガイド記事</a>
+      <a href="/about">運営者情報</a>
+      <a href="/privacy">プライバシーポリシー</a>
+      <a href="/terms">利用規約</a>
+      <a href="/contact">お問い合わせ</a>
+    </div>
+    <p>&copy; 2026 zelria.net — Not an official Minecraft product. Not approved by or associated with Mojang AB or Microsoft Corporation.</p>
+  </footer>
+
+  <script>lucide.createIcons();</script>
+</body>
+</html>

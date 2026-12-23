@@ -58,11 +58,22 @@ pub struct ActiveMob {
     pub is_boss: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct DroppedItem {
+    pub runtime_id: u64,
+    pub item_id: i16,
+    pub count: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
 pub struct WorldManager {
     next_runtime_id: AtomicU64,
     players: RwLock<HashMap<u64, ConnectedPlayer>>,
     custom_blocks: RwLock<HashMap<(i32, i32, i32), u32>>,
     mobs: RwLock<HashMap<u64, ActiveMob>>,
+    dropped_items: RwLock<HashMap<u64, DroppedItem>>,
     world_time: RwLock<i64>,
     custom_recipes: RwLock<Vec<CustomRecipe>>,
     unlocked_advancements: RwLock<HashMap<u64, Vec<String>>>,
@@ -99,6 +110,7 @@ impl WorldManager {
             players: RwLock::new(HashMap::new()),
             custom_blocks: RwLock::new(loaded_blocks),
             mobs: RwLock::new(HashMap::new()),
+            dropped_items: RwLock::new(HashMap::new()),
             world_time: RwLock::new(6000), // Day time
             custom_recipes: RwLock::new(initial_recipes),
             unlocked_advancements: RwLock::new(HashMap::new()),
@@ -310,6 +322,13 @@ impl WorldManager {
                         }
                     }
                     cblocks.insert((bx, by, bz), BLOCK_AIR);
+                    updates.push(encode_level_event(
+                        2001,
+                        bx as f32 + 0.5,
+                        by as f32 + 0.5,
+                        bz as f32 + 0.5,
+                        b_id as i32,
+                    ));
                     updates.push(encode_update_block(bx, by, bz, BLOCK_AIR));
                 }
             }
@@ -317,8 +336,122 @@ impl WorldManager {
                 self.broadcast_packets(updates, None).await;
             }
             for (item_id, count) in drops {
-                self.give_player_item(runtime_id, item_id, count).await;
+                self.spawn_dropped_item(item_id, count, input.x, input.y - 1.0, input.z).await;
             }
+        }
+        // Handle block crack start / abort animations with vanilla-like break speed
+        if !input.break_starts.is_empty() || !input.break_aborts.is_empty() {
+            let mut evts = Vec::new();
+            for (bx, by, bz) in input.break_starts {
+                evts.push(encode_level_event(3600, bx as f32, by as f32, bz as f32, 2200));
+            }
+            for (bx, by, bz) in input.break_aborts {
+                evts.push(encode_level_event(3601, bx as f32, by as f32, bz as f32, 0));
+            }
+            self.broadcast_packets(evts, None).await;
+        }
+        // Handle block placement from PlayerAuthInput UseItemTransactionData
+        for (px, py, pz, hotbar, held_item_id) in input.placed_blocks {
+            self.set_selected_slot(runtime_id, hotbar).await;
+            self.handle_block_placement_with_item(runtime_id, (px, py, pz), held_item_id).await;
+        }
+        self.pickup_nearby_items(runtime_id).await;
+    }
+
+    pub async fn handle_block_placement_with_item(
+        &self,
+        runtime_id: u64,
+        pos: (i32, i32, i32),
+        held_item_id: i16,
+    ) {
+        let (bx, by, bz) = pos;
+        let mut block_to_place = crate::protocol::world::item_to_place_block(held_item_id);
+        let mut slot_update = None;
+        {
+            let mut guard = self.players.write().await;
+            if let Some(p) = guard.get_mut(&runtime_id) {
+                let s = (p.selected_slot as usize).min(8);
+                if let Some((item_id, count)) = p.inventory[s] {
+                    if block_to_place.is_none() {
+                        block_to_place = crate::protocol::world::item_to_place_block(item_id);
+                    }
+                    if block_to_place.is_some() && p.gamemode != GameMode::Creative {
+                        if count <= 1 {
+                            p.inventory[s] = None;
+                            slot_update = Some(encode_inventory_slot(s as u32, 0, 0, 0));
+                        } else {
+                            p.inventory[s] = Some((item_id, count - 1));
+                            slot_update = Some(encode_inventory_slot(s as u32, item_id, count - 1, (s as i32) + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let Some(b_id) = block_to_place else {
+            return;
+        };
+        if let Some(pkt) = slot_update {
+            self.send_to_player(runtime_id, vec![pkt]).await;
+        }
+        {
+            let mut cblocks = self.custom_blocks.write().await;
+            cblocks.insert((bx, by, bz), b_id);
+        }
+        self.broadcast_packets(vec![encode_update_block(bx, by, bz, b_id)], None).await;
+    }
+
+    pub async fn spawn_dropped_item(&self, item_id: i16, count: u16, x: f32, y: f32, z: f32) {
+        let rid = self.allocate_runtime_id();
+        let item = DroppedItem {
+            runtime_id: rid,
+            item_id,
+            count,
+            x,
+            y,
+            z,
+        };
+        self.dropped_items.write().await.insert(rid, item);
+        let pkt = encode_add_item_actor(rid as i64, rid, item_id, count, x, y, z);
+        self.broadcast_packets(vec![pkt], None).await;
+    }
+
+    pub async fn pickup_nearby_items(&self, runtime_id: u64) {
+        let (px, py, pz) = {
+            let guard = self.players.read().await;
+            let Some(p) = guard.get(&runtime_id) else {
+                return;
+            };
+            (p.x, p.y - 1.62, p.z)
+        };
+        let mut picked = Vec::new();
+        {
+            let mut d_guard = self.dropped_items.write().await;
+            let keys: Vec<u64> = d_guard
+                .iter()
+                .filter(|(_, it)| {
+                    let dx = it.x - px;
+                    let dy = it.y - py;
+                    let dz = it.z - pz;
+                    dx * dx + dy * dy + dz * dz < 4.0
+                })
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(it) = d_guard.remove(&k) {
+                    picked.push(it);
+                }
+            }
+        }
+        for it in picked {
+            self.broadcast_packets(
+                vec![
+                    encode_take_item_actor(it.runtime_id, runtime_id),
+                    encode_remove_actor(it.runtime_id as i64),
+                ],
+                None,
+            )
+            .await;
+            self.give_player_item(runtime_id, it.item_id, it.count).await;
         }
     }
 
@@ -439,7 +572,7 @@ impl WorldManager {
 
             // Damage Mob or Boss entity
             let mut boss_update = None;
-            let mut killed_mob_type: Option<String> = None;
+            let mut killed_mob: Option<(String, f32, f32, f32)> = None;
             {
                 let mut m_guard = self.mobs.write().await;
                 if let Some(mob) = m_guard.get_mut(&target_id) {
@@ -449,30 +582,30 @@ impl WorldManager {
                         boss_update = Some((mob.runtime_id, pct));
                     }
                     if mob.health <= 0.0 {
-                        killed_mob_type = Some(mob.entity_type.clone());
+                        killed_mob = Some((mob.entity_type.clone(), mob.x, mob.y, mob.z));
                     }
                 }
-                if killed_mob_type.is_some() {
+                if killed_mob.is_some() {
                     m_guard.remove(&target_id);
                 }
             }
-            if let Some(mtype) = killed_mob_type {
+            if let Some((mtype, mx, my, mz)) = killed_mob {
                 self.broadcast_packets(vec![encode_remove_actor(target_id as i64)], None).await;
-                let drop = if mtype.contains("cow") {
-                    Some((363, 2)) // Raw Beef
+                let drops: Vec<(i16, u16)> = if mtype.contains("cow") {
+                    vec![(273, 2), (384, 1)] // Raw Beef + Leather
                 } else if mtype.contains("pig") {
-                    Some((319, 2)) // Raw Porkchop
+                    vec![(262, 2)] // Raw Porkchop
                 } else if mtype.contains("sheep") {
-                    Some((35, 1)) // White Wool
+                    vec![(35, 1)] // White Wool
                 } else if mtype.contains("zombie") {
-                    Some((367, 1)) // Rotten Flesh
+                    vec![(277, 1)] // Rotten Flesh
                 } else if mtype.contains("skeleton") {
-                    Some((352, 1)) // Bone
+                    vec![(418, 1)] // Bone
                 } else {
-                    None
+                    vec![]
                 };
-                if let Some((item_id, cnt)) = drop {
-                    self.give_player_item(attacker_id, item_id, cnt).await;
+                for (item_id, cnt) in drops {
+                    self.spawn_dropped_item(item_id, cnt, mx, my + 0.5, mz).await;
                 }
             }
             if let Some((b_id, pct)) = boss_update {
@@ -654,6 +787,57 @@ impl WorldManager {
     }
 
     /// Handles standard Paper/Vanilla Minecraft chat & commands (/gamemode, /tp, /setblock, /time, /spawn, /list, /execute, etc.)
+    /// Online player list as JSON for the management panel.
+    pub async fn console_players_json(&self) -> String {
+        let guard = self.players.read().await;
+        let list: Vec<serde_json::Value> = guard
+            .values()
+            .map(|p| {
+                serde_json::json!({
+                    "name": p.name,
+                    "xuid": p.xuid,
+                    "gamemode": format!("{:?}", p.gamemode),
+                    "health": p.health,
+                    "x": p.x.round(),
+                    "y": (p.y - 1.62).round(),
+                    "z": p.z.round(),
+                })
+            })
+            .collect();
+        serde_json::json!({ "players": list }).to_string()
+    }
+
+    /// Executes a command typed into the management panel console.
+    pub async fn console_command(self: &Arc<Self>, line: &str) -> String {
+        let line = line.trim().trim_start_matches('/');
+        if line.is_empty() {
+            return String::new();
+        }
+        info!("[Console] /{}", line);
+        let mut parts = line.split_whitespace();
+        let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
+        match cmd.as_str() {
+            "list" => {
+                let guard = self.players.read().await;
+                let names: Vec<String> = guard.values().map(|p| p.name.clone()).collect();
+                format!("{} 人がオンライン: {}", names.len(), names.join(", "))
+            }
+            "say" => {
+                let msg = parts.collect::<Vec<&str>>().join(" ");
+                if msg.is_empty() {
+                    return "使い方: say <メッセージ>".to_string();
+                }
+                self.broadcast_packets(vec![encode_system_message(&format!("§d[Server] {}", msg))], None)
+                    .await;
+                format!("[Server] {}", msg)
+            }
+            _ => {
+                self.execute_command(0, "Server", line).await;
+                format!("実行しました: /{}", line)
+            }
+        }
+    }
+
     pub async fn handle_chat_or_command(self: &Arc<Self>, runtime_id: u64, message: &str) {
         let trimmed = message.trim();
         let player_name = self.get_player_name(runtime_id).await;
@@ -1246,27 +1430,30 @@ impl WorldManager {
             }
             "craft" => {
                 let target = parts.next().unwrap_or("").to_ascii_lowercase();
-                let mut msg = "§e使い方: /craft <planks|stick|table|furnace|torch>".to_string();
+                let mut msg = "§e使い方: /craft <planks|stick|table|furnace|chest|torch|wood_pickaxe|stone_pickaxe|wood_sword|stone_sword|diamond_sword>".to_string();
                 let mut crafted: Option<(i16, u16)> = None;
                 let mut consumed_slots: Vec<(u32, i16, u16)> = Vec::new();
                 {
                     let mut guard = self.players.write().await;
                     if let Some(p) = guard.get_mut(&runtime_id) {
-                        let mut take_item = |req_id: i16, req_cnt: u16| -> bool {
-                            let total: u16 = p.inventory.iter().filter_map(|s| *s).filter(|(id, _)| *id == req_id).map(|(_, c)| c).sum();
-                            if total < req_cnt {
+                        let has_item = |inv: &[Option<(i16, u16)>; 36], req_id: i16, req_cnt: u16| -> bool {
+                            let total: u16 = inv.iter().filter_map(|s| *s).filter(|(id, _)| *id == req_id).map(|(_, c)| c).sum();
+                            total >= req_cnt
+                        };
+                        let mut take_item = |inv: &mut [Option<(i16, u16)>; 36], req_id: i16, req_cnt: u16| -> bool {
+                            if !has_item(inv, req_id, req_cnt) {
                                 return false;
                             }
                             let mut rem = req_cnt;
                             for i in 0..36 {
-                                if let Some((id, c)) = p.inventory[i] {
+                                if let Some((id, c)) = inv[i] {
                                     if id == req_id {
                                         if c <= rem {
                                             rem -= c;
-                                            p.inventory[i] = None;
+                                            inv[i] = None;
                                             consumed_slots.push((i as u32, 0, 0));
                                         } else {
-                                            p.inventory[i] = Some((id, c - rem));
+                                            inv[i] = Some((id, c - rem));
                                             consumed_slots.push((i as u32, id, c - rem));
                                             rem = 0;
                                         }
@@ -1280,7 +1467,7 @@ impl WorldManager {
                         };
                         match target.as_str() {
                             "planks" => {
-                                if take_item(17, 1) {
+                                if take_item(&mut p.inventory, 17, 1) {
                                     crafted = Some((5, 4));
                                     msg = "§aオークの木材 x4 をクラフトしました！".to_string();
                                 } else {
@@ -1288,23 +1475,31 @@ impl WorldManager {
                                 }
                             }
                             "stick" | "sticks" => {
-                                if take_item(5, 2) {
-                                    crafted = Some((280, 4));
+                                if take_item(&mut p.inventory, 5, 2) {
+                                    crafted = Some((323, 4)); // minecraft:stick
                                     msg = "§a棒 x4 をクラフトしました！".to_string();
                                 } else {
                                     msg = "§c木材が2個必要です。".to_string();
                                 }
                             }
                             "table" | "crafting_table" => {
-                                if take_item(5, 4) {
+                                if take_item(&mut p.inventory, 5, 4) {
                                     crafted = Some((58, 1));
                                     msg = "§a作業台 x1 をクラフトしました！".to_string();
                                 } else {
                                     msg = "§c木材が4個必要です。".to_string();
                                 }
                             }
+                            "chest" => {
+                                if take_item(&mut p.inventory, 5, 8) {
+                                    crafted = Some((54, 1));
+                                    msg = "§aチェスト x1 をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c木材が8個必要です。".to_string();
+                                }
+                            }
                             "furnace" => {
-                                if take_item(4, 8) {
+                                if take_item(&mut p.inventory, 4, 8) {
                                     crafted = Some((61, 1));
                                     msg = "§aかまど x1 をクラフトしました！".to_string();
                                 } else {
@@ -1312,11 +1507,63 @@ impl WorldManager {
                                 }
                             }
                             "torch" => {
-                                if take_item(263, 1) && take_item(280, 1) {
+                                if has_item(&p.inventory, 304, 1) && has_item(&p.inventory, 323, 1) {
+                                    take_item(&mut p.inventory, 304, 1);
+                                    take_item(&mut p.inventory, 323, 1);
                                     crafted = Some((50, 4));
                                     msg = "§a松明 x4 をクラフトしました！".to_string();
                                 } else {
                                     msg = "§c石炭1個と棒1本が必要です。".to_string();
+                                }
+                            }
+                            "wood_pickaxe" => {
+                                if has_item(&p.inventory, 5, 3) && has_item(&p.inventory, 323, 2) {
+                                    take_item(&mut p.inventory, 5, 3);
+                                    take_item(&mut p.inventory, 323, 2);
+                                    crafted = Some((312, 1));
+                                    msg = "§a木のツルハシをクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c木材3個と棒2本が必要です。".to_string();
+                                }
+                            }
+                            "stone_pickaxe" => {
+                                if has_item(&p.inventory, 4, 3) && has_item(&p.inventory, 323, 2) {
+                                    take_item(&mut p.inventory, 4, 3);
+                                    take_item(&mut p.inventory, 323, 2);
+                                    crafted = Some((316, 1));
+                                    msg = "§a石のツルハシをクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c丸石3個と棒2本が必要です。".to_string();
+                                }
+                            }
+                            "wood_sword" => {
+                                if has_item(&p.inventory, 5, 2) && has_item(&p.inventory, 323, 1) {
+                                    take_item(&mut p.inventory, 5, 2);
+                                    take_item(&mut p.inventory, 323, 1);
+                                    crafted = Some((310, 1));
+                                    msg = "§a木の剣をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c木材2個と棒1本が必要です。".to_string();
+                                }
+                            }
+                            "stone_sword" => {
+                                if has_item(&p.inventory, 4, 2) && has_item(&p.inventory, 323, 1) {
+                                    take_item(&mut p.inventory, 4, 2);
+                                    take_item(&mut p.inventory, 323, 1);
+                                    crafted = Some((314, 1));
+                                    msg = "§a石の剣をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§c丸石2個と棒1本が必要です。".to_string();
+                                }
+                            }
+                            "diamond_sword" => {
+                                if has_item(&p.inventory, 306, 2) && has_item(&p.inventory, 323, 1) {
+                                    take_item(&mut p.inventory, 306, 2);
+                                    take_item(&mut p.inventory, 323, 1);
+                                    crafted = Some((318, 1));
+                                    msg = "§aダイヤの剣をクラフトしました！".to_string();
+                                } else {
+                                    msg = "§cダイヤモンド2個と棒1本が必要です。".to_string();
                                 }
                             }
                             _ => {}

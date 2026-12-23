@@ -2,3 +2,12 @@
 Cargo.lock
 *.log
 .env
+
+target/
+node_modules/
+pterodactyl-panel/node_modules/
+pterodactyl-panel/public/assets/
+*.jks
+*.aab
+*.apk
+hs_err_pid*.log
