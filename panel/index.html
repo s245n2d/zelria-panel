@@ -24,8 +24,10 @@
     body { font-family: 'Lato', sans-serif; background: var(--bg); color: var(--text); font-size: 15px; }
     .ad-slot { display: none !important; }
     .nav-group-label { padding: 14px 20px 4px; font-size: 11px; font-weight: 900; color: #94a3b8; letter-spacing: .6px; text-transform: uppercase; }
-    .hdr-btn { height: 36px; min-width: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; position: relative; font-size: 13px; font-weight: 700; }
+    .hdr-btn { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; position: relative; font-size: 13px; font-weight: 700; }
     .hdr-btn:hover { background: rgba(255,255,255,.16); }
+    .hdr-icon-btn { width: 36px; height: 36px; padding: 0; }
+    .notif-badge { position: absolute; top: 3px; right: 3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 9px; font-weight: 900; line-height: 14px; text-align: center; }
     a { color: inherit; text-decoration: none; }
 
     header { background: #2c3e50; height: 56px; display: flex; align-items: center; padding: 0 20px; color: #fff; }
@@ -204,13 +206,13 @@
   <header>
     <div class="logo">Zel<span>ria</span></div>
     <div class="right" style="gap:8px;opacity:1;position:relative">
+      <button class="hdr-btn hdr-icon-btn" id="notif-btn" onclick="toggleNotifDropdown()" title="通知">
+        <i data-lucide="bell" style="width:20px;height:20px"></i>
+        <span id="notif-badge" class="notif-badge">1</span>
+      </button>
       <button class="hdr-btn" onclick="document.querySelector('[data-page=billing]').click()" title="残高">
         <i data-lucide="wallet" style="width:16px;height:16px"></i>
         <span id="header-balance" style="color:#4ade80;font-weight:900">0 円</span>
-      </button>
-      <button class="hdr-btn" id="notif-btn" onclick="toggleNotifDropdown()" title="通知">
-        <i data-lucide="bell" style="width:16px;height:16px"></i>
-        <span id="notif-badge" style="position:absolute;top:-4px;right:-4px;background:var(--accent);color:#fff;font-size:10px;font-weight:900;border-radius:10px;padding:1px 5px;line-height:1.2">1</span>
       </button>
       <div id="notif-dropdown" style="display:none;position:absolute;top:44px;right:0;width:300px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 10px 25px rgba(0,0,0,.15);z-index:100;overflow:hidden">
         <div style="padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:13px">
@@ -397,9 +399,17 @@
       const dd = document.getElementById('notif-dropdown');
       dd.style.display = dd.style.display === 'none' ? 'block' : 'none';
     }
+    function updateNotifBadge() {
+      const list = document.getElementById('notif-list');
+      const badge = document.getElementById('notif-badge');
+      if (!list || !badge) return;
+      const cnt = list.querySelectorAll('[data-unread="1"]').length;
+      badge.textContent = cnt;
+      badge.style.display = cnt > 0 ? 'inline-block' : 'none';
+    }
     function markAllNotifsRead() {
-      const b = document.getElementById('notif-badge');
-      if (b) b.style.display = 'none';
+      document.querySelectorAll('#notif-list [data-unread="1"]').forEach(el => el.removeAttribute('data-unread'));
+      updateNotifBadge();
       document.getElementById('notif-dropdown').style.display = 'none';
     }
     window._cpuHist = [];
@@ -1868,9 +1878,17 @@
       const dd = document.getElementById('notif-dropdown');
       dd.style.display = dd.style.display === 'none' ? 'block' : 'none';
     }
+    function updateNotifBadge() {
+      const list = document.getElementById('notif-list');
+      const badge = document.getElementById('notif-badge');
+      if (!list || !badge) return;
+      const cnt = list.querySelectorAll('[data-unread="1"]').length;
+      badge.textContent = cnt;
+      badge.style.display = cnt > 0 ? 'inline-block' : 'none';
+    }
     function markAllNotifsRead() {
-      const b = document.getElementById('notif-badge');
-      if (b) b.style.display = 'none';
+      document.querySelectorAll('#notif-list [data-unread="1"]').forEach(el => el.removeAttribute('data-unread'));
+      updateNotifBadge();
       document.getElementById('notif-dropdown').style.display = 'none';
     }
     window._cpuHist = [];
